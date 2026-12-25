@@ -1,0 +1,125 @@
+{
+  "schema": "nrgasic.api.v1",
+  "generated_at": 1766533600,
+  "data": {
+    "firmware_catalog": [
+      {
+        "firmware_family": "bitmain_stock",
+        "display_name": "Bitmain Stock",
+        "vendor": "Bitmain",
+        "native_sv2": false,
+        "asicboost": true,
+        "dev_fee_pct": 0,
+        "reflash_required": false,
+        "unlocks_sv2_via_proxy": true,
+        "notes": "Factory Antminer firmware using SV1; unlocks SV2 upstream via nrg-asic-proxy",
+        "catalog_status": "seed_unverified"
+      },
+      {
+        "firmware_family": "whatsminer_stock",
+        "display_name": "Whatsminer Stock",
+        "vendor": "MicroBT",
+        "native_sv2": false,
+        "asicboost": true,
+        "dev_fee_pct": 0,
+        "reflash_required": false,
+        "unlocks_sv2_via_proxy": true,
+        "notes": "Factory Whatsminer firmware using SV1; unlocks SV2 upstream via nrg-asic-proxy",
+        "catalog_status": "seed_unverified"
+      },
+      {
+        "firmware_family": "avalon_stock",
+        "display_name": "Canaan Avalon Stock",
+        "vendor": "Canaan",
+        "native_sv2": false,
+        "asicboost": null,
+        "dev_fee_pct": 0,
+        "reflash_required": false,
+        "unlocks_sv2_via_proxy": true,
+        "notes": "Factory Avalon firmware (Nano 3 / Q / A-series); AsicBoost capability varies by model",
+        "catalog_status": "seed_unverified"
+      },
+      {
+        "firmware_family": "braiins_os",
+        "display_name": "Braiins OS",
+        "vendor": "Braiins",
+        "native_sv2": true,
+        "asicboost": true,
+        "dev_fee_pct": null,
+        "reflash_required": true,
+        "unlocks_sv2_via_proxy": false,
+        "notes": "Aftermarket firmware with native Stratum V2 support",
+        "catalog_status": "seed_unverified"
+      },
+      {
+        "firmware_family": "vnish",
+        "display_name": "Vnish",
+        "vendor": "Vnish",
+        "native_sv2": false,
+        "asicboost": true,
+        "dev_fee_pct": null,
+        "reflash_required": true,
+        "unlocks_sv2_via_proxy": true,
+        "notes": "Aftermarket tuning firmware; dev fee varies by build/mode",
+        "catalog_status": "seed_unverified"
+      },
+      {
+        "firmware_family": "luxos",
+        "display_name": "LuxOS",
+        "vendor": "Luxor",
+        "native_sv2": null,
+        "asicboost": true,
+        "dev_fee_pct": null,
+        "reflash_required": true,
+        "unlocks_sv2_via_proxy": true,
+        "notes": "Aftermarket mining OS; dev fee varies by build/agreement",
+        "catalog_status": "seed_unverified"
+      },
+      {
+        "firmware_family": "bitaxe_axeos",
+        "display_name": "Bitaxe AxeOS",
+        "vendor": "Open Source",
+        "native_sv2": false,
+        "asicboost": true,
+        "dev_fee_pct": 0,
+        "reflash_required": false,
+        "unlocks_sv2_via_proxy": true,
+        "notes": "Open-source ESP-Miner/AxeOS firmware for Bitaxe solo miners",
+        "catalog_status": "seed_unverified"
+      },
+      {
+        "firmware_family": "unknown",
+        "display_name": "Unknown Firmware",
+        "vendor": "Unknown",
+        "native_sv2": null,
+        "asicboost": null,
+        "dev_fee_pct": null,
+        "reflash_required": null,
+        "unlocks_sv2_via_proxy": null,
+        "notes": "Unclassified firmware string",
+        "catalog_status": "seed_unverified"
+      }
+    ],
+    "rows": [
+      {
+        "firmware_family": "avalon_stock",
+        "firmware_string": "24062101_4ec6bb0_211fc46",
+        "model": "Canaan Avalon Nano 3",
+        "coin": "BTC",
+        "samples": 1,
+        "distinct_rigs": 1,
+        "median_pct_of_nameplate": 98.0,
+        "median_reject_pct": 0.5,
+        "median_hidden_fee_pct": 2.49,
+        "hidden_fee_ci": { "low": -2.99, "high": 7.92 },
+        "sv2_translation_share_pct": 100.0,
+        "verification_status": "estimated"
+      }
+    ]
+  },
+  "meta": {
+    "source": "d1+catalog",
+    "cache_seconds": 60,
+    "illustrative": true
+  }
+}

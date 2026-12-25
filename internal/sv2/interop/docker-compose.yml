@@ -1,0 +1,76 @@
+name: nrg-sv2-interop
+
+services:
+  core:
+    image: bitcoin/bitcoin:31.3
+    network_mode: none
+    volumes:
+      - regtest:/home/bitcoin/.bitcoin
+    # The image normally initializes the data directory only for bitcoind.
+    # The multiprocess Bitcoin Core binary also supplies the IPC listener.
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        chown bitcoin:bitcoin /home/bitcoin/.bitcoin
+        chmod 700 /home/bitcoin/.bitcoin
+        exec gosu bitcoin bitcoin -m node -regtest -ipcbind=unix -server -disablewallet -listen=0 -connect=0
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - |
+          test -S /home/bitcoin/.bitcoin/regtest/node.sock || exit 1
+          height=$$(bitcoin-cli -regtest getblockcount) || exit 1
+          test "$$height" -ge 101 || bitcoin-cli -regtest generatetodescriptor 101 'raw(51)' >/dev/null
+      interval: 2s
+      timeout: 15s
+      retries: 30
+
+  pool_sv2:
+    image: stratumv2/pool_sv2:v0.9.2
+    user: "101:101"
+    depends_on:
+      core:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:34254:3333"
+    volumes:
+      - regtest:/data
+    secrets:
+      - source: authority
+        uid: "101"
+        gid: "101"
+        mode: 0400
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        POOL__AUTHORITY_SECRET_KEY=$$(cat /run/secrets/authority)
+        export POOL__AUTHORITY_SECRET_KEY
+        exec /app/pool_sv2
+    environment:
+      POOL__AUTHORITY_PUBLIC_KEY: "${SRI_TEST_PUBLIC:-}"
+      POOL__CERT_VALIDITY_SEC: "3600"
+      POOL__LISTEN_ADDRESS: "0.0.0.0:3333"
+      POOL__COINBASE_REWARD_SCRIPT: "raw(51)"
+      POOL__SERVER_ID: "1"
+      POOL__POOL_SIGNATURE: "NRG regtest"
+      POOL__SHARES_PER_MINUTE: "6.0"
+      POOL__SHARE_BATCH_SIZE: "1"
+      POOL__TEMPLATE_PROVIDER_TYPE__BITCOINCOREIPC__VERSION: "31"
+      POOL__TEMPLATE_PROVIDER_TYPE__BITCOINCOREIPC__DATA_DIR: /data
+      POOL__TEMPLATE_PROVIDER_TYPE__BITCOINCOREIPC__NETWORK: regtest
+      POOL__TEMPLATE_PROVIDER_TYPE__BITCOINCOREIPC__FEE_THRESHOLD: "100"
+      POOL__TEMPLATE_PROVIDER_TYPE__BITCOINCOREIPC__MIN_INTERVAL: "5"
+    healthcheck:
+      # Check port 3333 (0x0D05) for LISTEN without initiating a bogus handshake.
+      test: ["CMD", "grep", "-q", " 00000000:0D05 00000000:0000 0A ", "/proc/net/tcp"]
+      interval: 2s
+      retries: 30
+
+secrets:
+  authority:
+    environment: SRI_TEST_SECRET
+
+volumes:
+  regtest:

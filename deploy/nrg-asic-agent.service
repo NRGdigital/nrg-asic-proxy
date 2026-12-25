@@ -1,0 +1,23 @@
+# Set PROXY_URL in a [Service] drop-in for a remote proxy on the trusted LAN.
+# The agent sends heartbeats to the proxy API on TCP 3355.
+[Unit]
+Description=NRG ASIC Agent
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+DynamicUser=yes
+StateDirectory=nrg-asic-agent
+WorkingDirectory=/var/lib/nrg-asic-agent
+Environment=PROXY_URL=http://127.0.0.1:3355
+ExecStart=/usr/local/bin/nrg-asic-proxy --agent --proxy-url=${PROXY_URL} --data-dir=/var/lib/nrg-asic-agent --no-report
+Restart=on-failure
+RestartSec=5s
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+
+[Install]
+WantedBy=multi-user.target

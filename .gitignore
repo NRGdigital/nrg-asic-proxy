@@ -1,0 +1,13 @@
+/nrg-asic-proxy
+/nrg-asic-proxy.exe
+dist/
+node_modules/
+backend/worker/.wrangler/
+*.tmp
+audit_receipt_*.json
+receipts/
+consent.json
+.env
+.env.*
+*.pem
+*.key

@@ -1,0 +1,125 @@
+{
+  "schema_version": "nrgasic.audit.v1",
+  "receipt_id": "0123456789abcdef0123456789abcdef",
+  "receipt_sha256": "30fce33efc579f872080e263f0c34ba9fca48a6be0b8e6e8892a43f84e32cd29",
+  "proxy_version": "0.1.0-dev",
+  "setup_mode": "rig",
+  "route_id": "btc-sha256d",
+  "coin": "BTC",
+  "algorithm": "sha256d",
+  "hashrate_unit": "TH/s",
+  "protocol_mode": "sv1->sv2",
+  "upstream_protocol": "sv2",
+  "upstream_mode": "sv2-per-asic",
+  "pool_slug": "braiins-sv2",
+  "wan_latency_tier": "high",
+  "started_at": 1766530000,
+  "captured_at": 1766533600,
+  "duration_sec": 3600,
+  "active_mining_sec": 3595,
+  "worker_count": 1,
+  "asic": {
+    "model": "Canaan Avalon Nano 3",
+    "model_source": "asic_api",
+    "vendor": "canaan",
+    "firmware_family": "avalon_stock",
+    "firmware_string": "24062101_4ec6bb0_211fc46",
+    "user_agent": "cgminer/4.11.1",
+    "wallet_hash_prefix": "a1b2c3d4e5f6",
+    "nameplate_hs": 4000000000000
+  },
+  "hashrate": {
+    "proxy_verified_hs": 3920000000000,
+    "asic_reported_hs": 4020000000000,
+    "asic_api_samples": 240,
+    "ci_low_hs": 3700000000000,
+    "ci_high_hs": 4140000000000,
+    "accuracy_status": "high_confidence"
+  },
+  "shares": {
+    "submitted_lan": 1240,
+    "forwarded_wan": 1200,
+    "filtered_below_upstream_target": 28,
+    "accepted": 1194,
+    "rejected": 6,
+    "dropped_stale_local": 9,
+    "dropped_duplicate_local": 3,
+    "lost_during_outage": 0,
+    "accepted_work_sum": "14092800000000000"
+  },
+  "latency": {
+    "lan_rtt_ms": {
+      "samples": 240,
+      "min": 1.2,
+      "avg": 2.8,
+      "p50": 2.5,
+      "p95": 5.1,
+      "max": 11.4
+    },
+    "wan_rtt_ms": {
+      "samples": 1200,
+      "min": 162,
+      "avg": 218.7,
+      "p50": 212.4,
+      "p95": 341,
+      "max": 612.8
+    },
+    "sv2_handshake_ms": 148.5
+  },
+  "bandwidth": {
+    "lan_in_bytes": 420000,
+    "lan_out_bytes": 980000,
+    "wan_in_bytes": 164000,
+    "wan_out_bytes": 346000,
+    "reduction_pct": 63.57,
+    "breakdown": {
+      "aggregation_bytes_saved": 0,
+      "share_filter_bytes_saved": 18200,
+      "sv2_framing_bytes_saved": 871800
+    }
+  },
+  "outage": {
+    "events": 1,
+    "total_sec": 18.4,
+    "resumed_sessions": 1,
+    "keepalive_jobs_issued": 0,
+    "lost_shares": 0
+  },
+  "hidden_fee": {
+    "asic_reported_hs": 4020000000000,
+    "proxy_verified_hs": 3920000000000,
+    "ratio": 1.0255,
+    "ci_low": 0.971,
+    "ci_high": 1.086,
+    "verdict": "ok"
+  },
+  "pools": [
+    {
+      "id": "pool-1",
+      "label": "Braiins Pool",
+      "slug": "braiins-sv2",
+      "protocol": "sv2",
+      "tls": false,
+      "encrypted": true,
+      "target_weight_pct": 100,
+      "shares_accepted": 1194,
+      "shares_rejected": 6,
+      "wan_rtt_ms": {
+        "samples": 1200,
+        "min": 162,
+        "avg": 218.7,
+        "p50": 212.4,
+        "p95": 341,
+        "max": 612.8
+      }
+    }
+  ],
+  "capabilities": {
+    "asic_api": true,
+    "multi_worker": true,
+    "aggregation": false,
+    "sv2_translation": true,
+    "pool_splitting": true,
+    "agent_heartbeat": false
+  }
+}

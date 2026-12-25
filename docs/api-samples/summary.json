@@ -1,0 +1,36 @@
+{
+  "schema": "nrgasic.api.v1",
+  "generated_at": 1766533600,
+  "data": {
+    "receipts": 2,
+    "distinct_rigs": 2,
+    "audited_hours": 2.0,
+    "by_coin": {
+      "BTC": { "receipts": 1, "median_hs": 3920000000000 },
+      "ZEC": { "receipts": 1, "median_hs": 830000 }
+    },
+    "by_protocol_mode": {
+      "sv1->sv2": 1,
+      "sv1->sv1": 0,
+      "zip301->zip301": 1
+    },
+    "median_bandwidth_reduction_pct": 33.14,
+    "median_saved_share_pct": 1.49,
+    "median_outage_loss_pct": 0.0,
+    "latency_tiers": {
+      "lan": 0,
+      "good": 1,
+      "fair": 0,
+      "high": 1,
+      "extreme": 0,
+      "unknown": 0
+    },
+    "last_captured_at": 1766533600
+  },
+  "meta": {
+    "source": "d1+catalog",
+    "cache_seconds": 60,
+    "window_days": 30,
+    "illustrative": true
+  }
+}

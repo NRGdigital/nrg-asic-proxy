@@ -1,0 +1,15 @@
+{
+  "schema": "nrgasic.api.v1",
+  "generated_at": 1766533600,
+  "data": {
+    "accepted": true,
+    "receipt_id": "0123456789abcdef0123456789abcdef",
+    "receipt_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "stored": true,
+    "duplicate": false
+  },
+  "meta": {
+    "source": "d1",
+    "cache_seconds": 0
+  }
+}

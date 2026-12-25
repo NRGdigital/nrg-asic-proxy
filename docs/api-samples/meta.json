@@ -1,0 +1,40 @@
+{
+  "schema": "nrgasic.api.v1",
+  "generated_at": 1766533600,
+  "data": {
+    "receipt_schema": "nrgasic.audit.v1",
+    "coins": ["BTC", "ZEC"],
+    "algorithms": [
+      { "id": "sha256d", "coin": "BTC", "unit": "TH/s" },
+      { "id": "equihash-200-9", "coin": "ZEC", "unit": "kSol/s" }
+    ],
+    "firmware_families": [
+      "bitmain_stock",
+      "whatsminer_stock",
+      "avalon_stock",
+      "braiins_os",
+      "vnish",
+      "luxos",
+      "bitaxe_axeos",
+      "unknown"
+    ],
+    "protocol_modes": ["sv1->sv2", "sv1->sv1", "zip301->zip301"],
+    "latency_tiers": [
+      { "id": "lan", "max_ms": 10 },
+      { "id": "good", "max_ms": 60 },
+      { "id": "fair", "max_ms": 150 },
+      { "id": "high", "max_ms": 400 },
+      { "id": "extreme", "max_ms": null },
+      { "id": "unknown", "max_ms": null }
+    ],
+    "verification_statuses": [
+      { "id": "verified", "definition": "Backed by an NRG lab baseline measurement" },
+      { "id": "community", "definition": "At least 5 receipts from at least 3 distinct rigs in the last 30 days" },
+      { "id": "estimated", "definition": "Manufacturer nameplate baseline only (insufficient live receipts)" }
+    ]
+  },
+  "meta": {
+    "source": "catalog",
+    "cache_seconds": 60
+  }
+}

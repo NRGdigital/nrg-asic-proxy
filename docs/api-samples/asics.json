@@ -1,0 +1,110 @@
+{
+  "schema": "nrgasic.api.v1",
+  "generated_at": 1766533600,
+  "data": {
+    "rows": [
+      {
+        "model": "Canaan Avalon Nano 3",
+        "vendor": "canaan",
+        "coin": "BTC",
+        "algorithm": "sha256d",
+        "hashrate_unit": "TH/s",
+        "verification_status": "estimated",
+        "baseline": {
+          "source": "nameplate",
+          "hashrate_hs": 4000000000000,
+          "power_w": 140,
+          "j_per_th": 35.0,
+          "j_per_ksol": null,
+          "note": "manufacturer spec, verify"
+        },
+        "live": null,
+        "median_bandwidth_reduction_pct": null,
+        "stock_protocol_quirks": [],
+        "sv1_to_sv2_compat": {
+          "status": "untested",
+          "receipts": 0,
+          "last_seen_at": null
+        },
+        "top_firmware": [],
+        "protocol_modes": {
+          "sv1->sv2": 0,
+          "sv1->sv1": 0,
+          "zip301->zip301": 0
+        }
+      },
+      {
+        "model": "Canaan Avalon Q",
+        "vendor": "canaan",
+        "coin": "BTC",
+        "algorithm": "sha256d",
+        "hashrate_unit": "TH/s",
+        "verification_status": "estimated",
+        "baseline": {
+          "source": "nameplate",
+          "hashrate_hs": 90000000000000,
+          "power_w": 1674,
+          "j_per_th": 18.6,
+          "j_per_ksol": null,
+          "note": "manufacturer spec, verify"
+        },
+        "live": null,
+        "median_bandwidth_reduction_pct": null,
+        "stock_protocol_quirks": [],
+        "sv1_to_sv2_compat": {
+          "status": "untested",
+          "receipts": 0,
+          "last_seen_at": null
+        },
+        "top_firmware": [],
+        "protocol_modes": {
+          "sv1->sv2": 0,
+          "sv1->sv1": 0,
+          "zip301->zip301": 0
+        }
+      },
+      {
+        "model": "Antminer Z15 Pro",
+        "vendor": "bitmain",
+        "coin": "ZEC",
+        "algorithm": "equihash-200-9",
+        "hashrate_unit": "kSol/s",
+        "verification_status": "estimated",
+        "baseline": {
+          "source": "nameplate",
+          "hashrate_hs": 840000,
+          "power_w": 2780,
+          "j_per_th": null,
+          "j_per_ksol": 3.31,
+          "note": "manufacturer spec, verify"
+        },
+        "live": null,
+        "median_bandwidth_reduction_pct": null,
+        "stock_protocol_quirks": [
+          {
+            "code": "extranonce_subscribe_unsupported",
+            "description": "Catalog note: verify extranonce subscribe behavior on stock Z15 Pro firmware",
+            "source": "catalog",
+            "verified": false
+          }
+        ],
+        "sv1_to_sv2_compat": {
+          "status": "not_applicable",
+          "receipts": 0,
+          "last_seen_at": null
+        },
+        "top_firmware": [],
+        "protocol_modes": {
+          "sv1->sv2": 0,
+          "sv1->sv1": 0,
+          "zip301->zip301": 0
+        }
+      }
+    ]
+  },
+  "meta": {
+    "source": "d1+catalog",
+    "cache_seconds": 60,
+    "illustrative": true
+  }
+}

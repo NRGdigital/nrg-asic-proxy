@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "routes": [
+    {
+      "id": "btc-sha256d",
+      "coin": "BTC",
+      "algorithm": "sha256d",
+      "listen": "0.0.0.0:3350",
+      "upstream_mode": "auto",
+      "sv2_channel": "per-asic",
+      "identity_mode": "adopt",
+      "split_window_sec": 600,
+      "upstreams": [
+        {
+          "id": "nrg-btc-sv2",
+          "label": "NRG Monster BTC (SV2)",
+          "url": "stratum2+tcp://btc.nrg.monster:34265/9cDaR9d6NHV7BkkQLLJg2xY6kX6YUrPbwGTFEhT3HKkxxnmbriA",
+          "weight_pct": 100,
+          "enabled": true
+        }
+      ]
+    }
+  ]
+}

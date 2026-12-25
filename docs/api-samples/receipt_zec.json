@@ -1,0 +1,118 @@
+{
+  "schema_version": "nrgasic.audit.v1",
+  "receipt_id": "fedcba9876543210fedcba9876543210",
+  "receipt_sha256": "855d11092913fd3239ba1ab7c3a768a10fe56151c6afe64fa9a8a20a69dd3d63",
+  "proxy_version": "0.1.0-dev",
+  "setup_mode": "rig",
+  "route_id": "zec-equihash",
+  "coin": "ZEC",
+  "algorithm": "equihash-200-9",
+  "hashrate_unit": "kSol/s",
+  "protocol_mode": "zip301->zip301",
+  "upstream_protocol": "zip301",
+  "upstream_mode": "aggregate",
+  "pool_slug": "nrg-monster-zec",
+  "wan_latency_tier": "good",
+  "started_at": 1766530000,
+  "captured_at": 1766533600,
+  "duration_sec": 3600,
+  "active_mining_sec": 3580,
+  "worker_count": 1,
+  "asic": {
+    "model": "Antminer Z15 Pro",
+    "model_source": "user_agent",
+    "vendor": "bitmain",
+    "firmware_family": "bitmain_stock",
+    "firmware_string": "Z15Pro-stock-2026",
+    "user_agent": "bmminer-z15pro/1.0.0",
+    "wallet_hash_prefix": "f6e5d4c3b2a1",
+    "nameplate_hs": 840000
+  },
+  "hashrate": {
+    "proxy_verified_hs": 830000,
+    "asic_reported_hs": null,
+    "asic_api_samples": 0,
+    "ci_low_hs": 770000,
+    "ci_high_hs": 890000,
+    "accuracy_status": "high_confidence"
+  },
+  "shares": {
+    "submitted_lan": 694,
+    "forwarded_wan": 680,
+    "filtered_below_upstream_target": 0,
+    "accepted": 677,
+    "rejected": 3,
+    "dropped_stale_local": 11,
+    "dropped_duplicate_local": 3,
+    "lost_during_outage": 0,
+    "accepted_work_sum": "2971400000"
+  },
+  "latency": {
+    "lan_rtt_ms": {
+      "samples": 0,
+      "min": 0,
+      "avg": 0,
+      "p50": 0,
+      "p95": 0,
+      "max": 0
+    },
+    "wan_rtt_ms": {
+      "samples": 680,
+      "min": 29.5,
+      "avg": 47.8,
+      "p50": 44.2,
+      "p95": 76.5,
+      "max": 149.2
+    },
+    "sv2_handshake_ms": null
+  },
+  "bandwidth": {
+    "lan_in_bytes": 2040000,
+    "lan_out_bytes": 310000,
+    "wan_in_bytes": 1990000,
+    "wan_out_bytes": 298000,
+    "reduction_pct": 2.64,
+    "breakdown": {
+      "aggregation_bytes_saved": 21000,
+      "share_filter_bytes_saved": 41000,
+      "sv2_framing_bytes_saved": 0
+    }
+  },
+  "outage": {
+    "events": 0,
+    "total_sec": 0,
+    "resumed_sessions": 0,
+    "keepalive_jobs_issued": 0,
+    "lost_shares": 0
+  },
+  "hidden_fee": null,
+  "pools": [
+    {
+      "id": "pool-1",
+      "label": "NRG Monster ZEC",
+      "slug": "nrg-monster-zec",
+      "protocol": "zip301",
+      "tls": false,
+      "encrypted": false,
+      "target_weight_pct": 100,
+      "shares_accepted": 677,
+      "shares_rejected": 3,
+      "wan_rtt_ms": {
+        "samples": 680,
+        "min": 29.5,
+        "avg": 47.8,
+        "p50": 44.2,
+        "p95": 76.5,
+        "max": 149.2
+      }
+    }
+  ],
+  "capabilities": {
+    "asic_api": false,
+    "multi_worker": true,
+    "aggregation": true,
+    "sv2_translation": false,
+    "pool_splitting": true,
+    "agent_heartbeat": false
+  }
+}

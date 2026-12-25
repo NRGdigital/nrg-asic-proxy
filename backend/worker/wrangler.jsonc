@@ -1,0 +1,14 @@
+{
+  "name": "nrg-asic-bench-api",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-01-01",
+  // Enable the custom domain in Phase 5.
+  // "routes": [{ "pattern": "asic-api.nrg.monster", "custom_domain": true }],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "nrg-asic-benchmarks",
+      "database_id": "<REPLACE_WITH_D1_DATABASE_ID>"
+    }
+  ]
+}

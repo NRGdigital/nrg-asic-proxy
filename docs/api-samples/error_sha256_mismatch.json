@@ -1,0 +1,7 @@
+{
+  "schema": "nrgasic.api.v1",
+  "error": {
+    "code": "sha256_mismatch",
+    "message": "receipt_sha256 does not match canonical payload digest"
+  }
+}

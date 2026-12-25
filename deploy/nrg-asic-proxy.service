@@ -1,0 +1,27 @@
+# Restrict TCP 3350 (BTC) and 3351 (ZEC, when enabled) to the mining LAN.
+# The Web UI / Setup Wizard listens on loopback port 3355 by default.
+# Pass --api-listen=0.0.0.0:3355 (or install with --lan-ui) for trusted LAN access.
+# Hourly anonymized benchmark telemetry is active by default (opt out via --no-report or nrg-asic-proxy --revoke-telemetry).
+[Unit]
+Description=NRG ASIC Proxy
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=nrg-asic-proxy
+ConfigurationDirectory=nrg-asic-proxy
+ConfigurationDirectoryMode=0750
+StateDirectory=nrg-asic-proxy
+StateDirectoryMode=0750
+WorkingDirectory=/var/lib/nrg-asic-proxy
+ExecStart=/usr/local/bin/nrg-asic-proxy --mode=server --routes-file=/etc/nrg-asic-proxy/proxy-routes.json --api-listen=127.0.0.1:3355 --data-dir=/var/lib/nrg-asic-proxy
+Restart=on-failure
+RestartSec=5s
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+
+[Install]
+WantedBy=multi-user.target

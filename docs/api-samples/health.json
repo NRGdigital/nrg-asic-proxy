@@ -1,0 +1,13 @@
+{
+  "schema": "nrgasic.api.v1",
+  "generated_at": 1766533600,
+  "data": {
+    "status": "ok",
+    "service": "nrg-asic-bench-api",
+    "version": "0.1.0-dev"
+  },
+  "meta": {
+    "source": "worker",
+    "cache_seconds": 0
+  }
+}

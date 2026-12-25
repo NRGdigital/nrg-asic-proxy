@@ -1,0 +1,43 @@
+{
+  "schema": "nrgasic.api.v1",
+  "generated_at": 1766533600,
+  "data": {
+    "rows": [
+      {
+        "pool_slug": "braiins-sv2",
+        "coin": "BTC",
+        "latency_tier": "high",
+        "receipts": 1,
+        "wan_p50_ms": 212.4,
+        "wan_p95_ms": 341.0,
+        "median_saved_share_pct": 0.97,
+        "median_outage_loss_pct": 0.0,
+        "bandwidth_reduction_pct_by_mode": {
+          "sv1->sv2": 63.57,
+          "sv1->sv1": null,
+          "zip301->zip301": null
+        }
+      },
+      {
+        "pool_slug": "nrg-monster-zec",
+        "coin": "ZEC",
+        "latency_tier": "good",
+        "receipts": 1,
+        "wan_p50_ms": 44.2,
+        "wan_p95_ms": 76.5,
+        "median_saved_share_pct": 2.02,
+        "median_outage_loss_pct": 0.0,
+        "bandwidth_reduction_pct_by_mode": {
+          "sv1->sv2": null,
+          "sv1->sv1": null,
+          "zip301->zip301": 2.72
+        }
+      }
+    ]
+  },
+  "meta": {
+    "source": "d1",
+    "cache_seconds": 60,
+    "illustrative": true
+  }
+}
