@@ -1,7 +1,7 @@
 import { asics, firmware, latency, summary } from "./benchmarks.ts";
 import { firmwareEntry, metadata, vendors, windowDays } from "./catalog.ts";
-import { asicCatalog, firmwareCatalog, getReceipt, insertReceipt, liveSamples, type Database } from "./db.ts";
-import { ApiError, readReceipt, validID } from "./validate.ts";
+import { asicCatalog, firmwareCatalog, getReceipt, insertReceipt, insertWaitlistEntry, liveSamples, type Database } from "./db.ts";
+import { ApiError, readReceipt, readWaitlist, validID } from "./validate.ts";
 
 const schema = "nrgasic.api.v1";
 const cached = "public, max-age=0, s-maxage=60, stale-while-revalidate=300";
@@ -50,6 +50,19 @@ async function handle(request: Request, db: Database): Promise<Response> {
   }
 
   try {
+    if (path === "/v1/waitlist") {
+      if (request.method !== "POST") throw new ApiError("method_not_allowed");
+      const entry = await readWaitlist(request);
+      if (!entry.honeypot) {
+        await insertWaitlistEntry(db, entry, new Date(now * 1000).toISOString());
+      }
+      // Always return the same idempotent response (never leak whether an email was already registered).
+      return ok({
+        accepted: true,
+        message: "You're on the early access waitlist.",
+      }, "d1", 200);
+    }
+
     if (path === "/v1/audits") {
       if (request.method !== "POST") throw new ApiError("method_not_allowed");
       const receipt = await readReceipt(request);

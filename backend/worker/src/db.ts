@@ -102,3 +102,28 @@ export function asicCatalog(db: Database) {
 export function firmwareCatalog(db: Database) {
   return rows<Firmware>(db.prepare("SELECT * FROM firmware_catalog ORDER BY rowid"));
 }
+
+export interface WaitlistEntry {
+  email: string;
+  fleet_tier: string;
+  interests: string[];
+  models_note: string;
+  source: string;
+}
+
+export async function insertWaitlistEntry(db: Database, entry: WaitlistEntry, createdAt: string): Promise<boolean> {
+  const result = await db.prepare(`
+    INSERT INTO pro_waitlist (email, fleet_tier, interests, models_note, source, created_at)
+    VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT(email) DO NOTHING`)
+    .bind(
+      entry.email,
+      entry.fleet_tier,
+      JSON.stringify(entry.interests),
+      entry.models_note,
+      entry.source,
+      createdAt,
+    ).run();
+  if (!result.success) throw new Error("Waitlist insert failed");
+  return result.meta.changes > 0;
+}

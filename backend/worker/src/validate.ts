@@ -179,3 +179,69 @@ export async function readReceipt(request: Request): Promise<Receipt> {
   }
   return value;
 }
+
+const WAITLIST_FLEET_TIERS = [
+  "1-10",
+  "11-100",
+  "101-1000",
+  "1000+",
+] as const;
+
+const WAITLIST_INTERESTS = [
+  "hybrid_splitting",
+  "tor_privacy",
+  "enterprise_multisite",
+] as const;
+
+export interface ValidatedWaitlist {
+  honeypot: boolean;
+  email: string;
+  fleet_tier: string;
+  interests: string[];
+  models_note: string;
+  source: string;
+  turnstileToken: string;
+}
+
+export async function readWaitlist(request: Request): Promise<ValidatedWaitlist> {
+  const value = await readBody(request);
+  if (!isObject(value)) throw new ApiError("invalid_json");
+
+  // Silent honeypot drop: pretend success without persisting bot submissions.
+  if (str(value.website) && value.website.trim() !== "") {
+    return {
+      honeypot: true,
+      email: "",
+      fleet_tier: "1-10",
+      interests: [],
+      models_note: "",
+      source: "benchmarks_page",
+      turnstileToken: "",
+    };
+  }
+
+  const email = str(value.email) ? value.email.trim().toLowerCase() : "";
+  if (!email || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+    throw new ApiError("invalid_field");
+  }
+
+  const fleet_tier = str(value.fleet_tier) ? value.fleet_tier.trim() : "";
+  if (!(WAITLIST_FLEET_TIERS as readonly string[]).includes(fleet_tier)) {
+    throw new ApiError("invalid_field");
+  }
+
+  const rawInterests = Array.isArray(value.interests) ? value.interests : [];
+  const interests = [...new Set(rawInterests.filter((item): item is string =>
+    typeof item === "string" && (WAITLIST_INTERESTS as readonly string[]).includes(item)))];
+  if (interests.length === 0) {
+    throw new ApiError("invalid_field");
+  }
+
+  const models_note = str(value.models_note) ? value.models_note.trim().slice(0, 200) : "";
+  const source = str(value.source) && /^[a-z0-9_-]{1,40}$/i.test(value.source.trim())
+    ? value.source.trim()
+    : "benchmarks_page";
+  const turnstileToken = str(value["cf-turnstile-response"]) ? value["cf-turnstile-response"].trim() : "";
+
+  return { honeypot: false, email, fleet_tier, interests, models_note, source, turnstileToken };
+}

@@ -100,3 +100,43 @@ test("POST /v1/audits handles 201 new, 200 duplicate, 400 tamper/invalid, and 41
   const r404 = await worker.fetch(new Request("https://asic-api.nrg.monster/v1/audits/00000000000000000000000000000000"), e);
   assert.equal(r404.status, 404);
 });
+
+test("POST /v1/waitlist validates input, drops honeypot silently, and is idempotent without enumeration", async () => {
+  const e = env();
+  const post = (body: unknown) => worker.fetch(new Request("https://asic-api.nrg.monster/v1/waitlist", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Origin: "https://nrg.monster" },
+    body: JSON.stringify(body),
+  }), e);
+
+  const valid = {
+    email: "Operator@Example.com",
+    fleet_tier: "11-100",
+    interests: ["hybrid_splitting", "tor_privacy"],
+    models_note: "S21, Avalon Q",
+  };
+
+  const r1 = await post(valid);
+  assert.equal(r1.status, 200);
+  assert.equal(r1.headers.get("Access-Control-Allow-Origin"), "https://nrg.monster");
+  assert.equal(r1.headers.get("Cache-Control"), "no-store");
+  const j1 = await r1.json() as { data: { accepted: boolean; message: string } };
+  assert.equal(j1.data.accepted, true);
+
+  // Duplicate email returns identical response (no enumeration).
+  const r2 = await post({ ...valid, email: "operator@example.com" });
+  assert.equal(r2.status, 200);
+  const j2 = await r2.json() as { data: { accepted: boolean; message: string } };
+  assert.deepEqual(j2.data, j1.data);
+
+  // Honeypot silently succeeds without inserting a second row.
+  const rBot = await post({ ...valid, email: "bot@example.com", website: "https://spam.invalid" });
+  assert.equal(rBot.status, 200);
+  const countRow = await e.DB.prepare("SELECT COUNT(*) AS n FROM pro_waitlist").first<{ n: number }>();
+  assert.equal(countRow?.n, 1);
+
+  // Invalid email / fleet_tier / empty interests -> 400 invalid_field.
+  assert.equal((await post({ ...valid, email: "not-an-email" })).status, 400);
+  assert.equal((await post({ ...valid, fleet_tier: "invalid" })).status, 400);
+  assert.equal((await post({ ...valid, interests: [] })).status, 400);
+});
