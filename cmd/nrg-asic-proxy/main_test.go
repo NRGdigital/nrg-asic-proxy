@@ -129,3 +129,80 @@ func TestShouldSendUpdateChannelDriftThreshold(t *testing.T) {
 		t.Fatal("expected UpdateChannel to send when drop is 17.5% (> 15%)")
 	}
 }
+
+func TestUpdateChannelSmoother(t *testing.T) {
+	base := time.Unix(1766530000, 0)
+	s := newUpdateChannelSmoother(100e12)
+
+	// Zero/negative rate never emits or alters state.
+	if _, ok := s.Evaluate(base, 0, false); ok {
+		t.Fatal("expected zero rate to be ignored")
+	}
+	if _, ok := s.Evaluate(base, -10e12, false); ok {
+		t.Fatal("expected negative rate to be ignored")
+	}
+
+	// First positive sample emits immediately.
+	r0, ok := s.Evaluate(base, 100e12, false)
+	if !ok || r0 != 100e12 {
+		t.Fatalf("expected first emit 100e12, got %v (ok=%v)", r0, ok)
+	}
+	s.MarkSent(base, r0)
+
+	// Rapid sawtooth swings inside the 60s normal cooldown MUST be suppressed.
+	for _, tc := range []struct {
+		dt   time.Duration
+		rate float32
+	}{
+		{15 * time.Second, 40e12},
+		{30 * time.Second, 170e12},
+		{45 * time.Second, 40e12},
+	} {
+		if got, send := s.Evaluate(base.Add(tc.dt), tc.rate, false); send {
+			t.Fatalf("expected cooldown suppression at %v, got %v", tc.dt, got)
+		}
+	}
+
+	// After 60s normal cooldown, sustained >15% drift emits smoothly (not jumping straight to 170e12).
+	t1 := base.Add(60 * time.Second)
+	var r1 float32
+	var send bool
+	for i := 0; i < 4; i++ {
+		r1, send = s.Evaluate(t1, 170e12, false)
+		if send {
+			break
+		}
+	}
+	if !send || r1 <= 115e12 || r1 >= 170e12 {
+		t.Fatalf("expected smoothed normal emit in (115e12, 170e12), got %v (send=%v)", r1, send)
+	}
+	s.MarkSent(t1, r1)
+
+	// Tuning mode enforces 90s cooldown and 25% deadband.
+	if got, ok := s.Evaluate(t1.Add(60*time.Second), 40e12, true); ok {
+		t.Fatalf("expected tuning 90s cooldown suppression at 60s, got %v", got)
+	}
+	// Reset to a clean tuning baseline to check deadband precisely.
+	ts := newUpdateChannelSmoother(100e12)
+	rInit, ok := ts.Evaluate(base, 100e12, true)
+	if !ok {
+		t.Fatal("expected initial tuning emit")
+	}
+	ts.MarkSent(base, rInit)
+
+	// 1. After 90s, a single step toward 200e12 gives EWMA = 0.15*200 + 0.85*100 = 115e12 (+15% <= 25%) -> suppressed.
+	if got, send := ts.Evaluate(base.Add(90*time.Second), 200e12, true); send {
+		t.Fatalf("expected tuning deadband suppression at +15%% drift, got %v", got)
+	}
+	// 2. Sustained high rate pushes EWMA past +25% and emits cleanly.
+	var emitted float32
+	for i := 1; i <= 5; i++ {
+		if got, send := ts.Evaluate(base.Add(90*time.Second), 200e12, true); send {
+			emitted = got
+			break
+		}
+	}
+	if emitted <= 125e12 {
+		t.Fatalf("expected tuning emit after EWMA crosses +25%% deadband, got %v", emitted)
+	}
+}

@@ -10,8 +10,10 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -30,13 +32,26 @@ type Snapshot struct {
 	Accepted       int64         `json:"accepted"`
 	Rejected       int64         `json:"rejected"`
 	PoolURLs       []string      `json:"pool_urls,omitempty"`
+	MinerState     string        `json:"miner_state,omitempty"`
+	EfficiencyJTH  float64       `json:"efficiency_j_th,omitempty"`
+	VoltageMV      int           `json:"voltage_mv,omitempty"`
+	FreqMHz        float64       `json:"freq_mhz,omitempty"`
+	FanDutyPct     int           `json:"fan_duty_pct,omitempty"`
+	PresetWatts    int           `json:"preset_watts,omitempty"`
 	RTT            time.Duration `json:"rtt_ns"`
 	CapturedAt     time.Time     `json:"captured_at"`
 }
 
-// Poller polls CGMiner-compatible TCP :4028 APIs with zero external dependencies.
+// Poller polls CGMiner-compatible TCP :4028 APIs (plus unauthenticated read-only
+// Vnish REST endpoints when applicable) with zero external dependencies.
 type Poller struct {
 	Timeout time.Duration
+
+	httpMu       sync.Mutex
+	httpClient   *http.Client
+	vnishCache   map[string]vnishCacheEntry
+	vnishBaseURL func(host string) string // test hook; nil uses "http://" + host
+	nowFn        func() time.Time         // test hook; nil uses time.Now
 }
 
 // NewPoller returns a Poller with a default 3-second dial/read timeout.
@@ -50,8 +65,10 @@ func NewPoller(timeout time.Duration) *Poller {
 // Poll queries endpoint (tcp://host:port or host:port) and returns a normalized Snapshot.
 func (p *Poller) Poll(ctx context.Context, worker, endpoint string) (Snapshot, error) {
 	addr := strings.TrimPrefix(strings.TrimSpace(endpoint), "tcp://")
-	if _, _, err := net.SplitHostPort(addr); err != nil {
-		addr = net.JoinHostPort(strings.Trim(addr, "[]"), "4028")
+	host, _, splitErr := net.SplitHostPort(addr)
+	if splitErr != nil {
+		host = strings.Trim(addr, "[]")
+		addr = net.JoinHostPort(host, "4028")
 	}
 
 	start := time.Now()
@@ -60,11 +77,37 @@ func (p *Poller) Poll(ctx context.Context, worker, endpoint string) (Snapshot, e
 		// Whatsminer uses get_version on some firmware builds.
 		verRaw, verErr = p.call(ctx, addr, "get_version", "")
 		if verErr != nil {
+			if p.isKnownVnish(host) {
+				fallback := Snapshot{
+					Worker:         worker,
+					Endpoint:       "tcp://" + addr,
+					Vendor:         "bitmain",
+					Model:          "unknown",
+					FirmwareFamily: "vnish",
+					CapturedAt:     time.Now().UTC(),
+				}
+				if p.enrichVnish(ctx, host, &fallback) {
+					return fallback, nil
+				}
+			}
 			return Snapshot{}, fmt.Errorf("asicapi %s version: %w", addr, verErr)
 		}
 	}
 	sumRaw, sumErr := p.call(ctx, addr, "summary", "")
 	if sumErr != nil {
+		if p.isKnownVnish(host) {
+			fallback := Snapshot{
+				Worker:         worker,
+				Endpoint:       "tcp://" + addr,
+				Vendor:         "bitmain",
+				Model:          "unknown",
+				FirmwareFamily: "vnish",
+				CapturedAt:     time.Now().UTC(),
+			}
+			if p.enrichVnish(ctx, host, &fallback) {
+				return fallback, nil
+			}
+		}
 		return Snapshot{}, fmt.Errorf("asicapi %s summary: %w", addr, sumErr)
 	}
 	rtt := time.Since(start)
@@ -109,6 +152,9 @@ func (p *Poller) Poll(ctx context.Context, worker, endpoint string) (Snapshot, e
 	}
 	if poolsRaw, err := p.call(ctx, addr, "pools", ""); err == nil {
 		parsePools(poolsRaw, &snap)
+	}
+	if snap.Vendor == "bitmain" || snap.Vendor == "unknown" {
+		p.enrichVnish(ctx, host, &snap)
 	}
 	return snap, nil
 }

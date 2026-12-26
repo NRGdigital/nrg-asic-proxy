@@ -250,3 +250,57 @@ func TestActiveSplitJobAndSV1Bootstrap(t *testing.T) {
 		t.Fatalf("stale state after switching pools: %+v", snap)
 	}
 }
+
+func TestRateIndicatorSuppressedDuringAutoTuning(t *testing.T) {
+	now := time.Unix(1766530000, 0).UTC()
+	agg := NewAggregator("btc-sha256d", transport.CoinBTC, "sv1->sv2", "nrg-monster-btc-sv2")
+	agg.SetClock(func() time.Time { return now })
+
+	for i := 0; i < 5; i++ {
+		agg.Emit(telemetry.TelemetryEvent{At: now, Kind: telemetry.KindShareAck, Worker: "S2101", Accepted: true, Work: big.NewInt(480e12)})
+	}
+	now = now.Add(65 * time.Second)
+	// Proxy rate ~ 36.9 TH/s vs ASIC 200 TH/s -> would normally trigger "warn".
+	agg.RecordASICSnapshot(asicapi.Snapshot{
+		Worker:         "S2101",
+		Vendor:         "bitmain",
+		Model:          "Antminer S21",
+		FirmwareFamily: "vnish",
+		FirmwareString: "Vnish 1.3.6",
+		HashrateHS:     200e12,
+		MinerState:     "auto-tuning",
+		EfficiencyJTH:  21.03,
+		VoltageMV:      13746,
+		FreqMHz:        505,
+		FanDutyPct:     99,
+		PresetWatts:    3550,
+		CapturedAt:     now,
+	})
+	w := agg.Snapshot().Workers[0]
+	if w.RateIndicator != "tuning" {
+		t.Fatalf("expected tuning indicator during auto-tuning, got %q (%+v)", w.RateIndicator, w)
+	}
+	if w.EfficiencyJTH != 21.03 || w.VoltageMV != 13746 || w.FreqMHz != 505 || w.FanDutyPct != 99 || w.PresetWatts != 3550 {
+		t.Fatalf("Vnish telemetry fields did not propagate: %+v", w)
+	}
+
+	agg.RecordASICSnapshot(asicapi.Snapshot{
+		Worker:     "S2101",
+		HashrateHS: 200e12,
+		MinerState: "initializing",
+		CapturedAt: now,
+	})
+	if w := agg.Snapshot().Workers[0]; w.RateIndicator != "tuning" {
+		t.Fatalf("expected tuning indicator during initializing, got %q", w.RateIndicator)
+	}
+
+	agg.RecordASICSnapshot(asicapi.Snapshot{
+		Worker:     "S2101",
+		HashrateHS: 200e12,
+		MinerState: "mining",
+		CapturedAt: now,
+	})
+	if w := agg.Snapshot().Workers[0]; w.RateIndicator != "warn" {
+		t.Fatalf("expected warn indicator once mining with large deficit, got %q", w.RateIndicator)
+	}
+}

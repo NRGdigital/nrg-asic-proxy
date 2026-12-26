@@ -58,6 +58,12 @@ func TestOpenCoreDashboardMatrixAndWalletOverride(t *testing.T) {
 		FirmwareFamily: "avalon_stock",
 		FirmwareString: "nano3-24081201",
 		HashrateHS:     4.1e12,
+		MinerState:     "auto-tuning",
+		EfficiencyJTH:  21.03,
+		VoltageMV:      13746,
+		FreqMHz:        505,
+		FanDutyPct:     99,
+		PresetWatts:    3550,
 		CapturedAt:     now,
 	})
 	agg.SetWorkerPoolIdentities("bc1qminer.NanoBlue", map[string]string{
@@ -143,6 +149,7 @@ func TestOpenCoreDashboardMatrixAndWalletOverride(t *testing.T) {
 		"the longer the proxy runs, the more accurate telemetry becomes",
 		"BENCHMARK TELEMETRY",
 		"grid-column: 1 / -1",
+		".divergence-dot.tuning",
 	} {
 		if !strings.Contains(html, required) {
 			t.Fatalf("dashboard HTML missing %q", required)
@@ -197,6 +204,9 @@ func TestOpenCoreDashboardMatrixAndWalletOverride(t *testing.T) {
 	w := live.Routes[0].Workers[0]
 	if w.Worker != "bc1qminer.NanoBlue" || !w.WalletOverride || w.UpstreamWorker != "bc1qoverride.NanoBlue" {
 		t.Fatalf("unexpected merged worker identity: %+v", w)
+	}
+	if w.MinerState != "auto-tuning" || w.RateIndicator != "tuning" || w.EfficiencyJTH != 21.03 || w.VoltageMV != 13746 || w.FreqMHz != 505 || w.FanDutyPct != 99 || w.PresetWatts != 3550 {
+		t.Fatalf("unexpected Vnish fields in /api/live: %+v", w)
 	}
 }
 

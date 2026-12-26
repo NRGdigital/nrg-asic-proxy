@@ -928,3 +928,105 @@ func TestServer_PerASICIsolationAndSamePrevHashRetention(t *testing.T) {
 		t.Fatalf("expected 1 stale drop after PrevHash change, got %d", rec.Count(telemetry.KindShareDroppedStale))
 	}
 }
+
+func TestIdleReadTimeoutClosesSilentClient(t *testing.T) {
+	disconnected := make(chan struct{}, 1)
+	srv := sv1.NewServer(sv1.ServerConfig{
+		IdleReadTimeout: 150 * time.Millisecond,
+		OnDisconnect: func(_ transport.DownstreamSession) {
+			select {
+			case disconnected <- struct{}{}:
+			default:
+			}
+		},
+	})
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = srv.Serve(ctx, ln) }()
+
+	conn, err := net.Dial("tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+
+	select {
+	case <-disconnected:
+	case <-time.After(1 * time.Second):
+		t.Fatal("expected silent client to disconnect after IdleReadTimeout")
+	}
+}
+
+func TestOutboundNotifyRefreshesIdleReadDeadline(t *testing.T) {
+	disconnected := make(chan struct{}, 1)
+	srv := sv1.NewServer(sv1.ServerConfig{
+		IdleReadTimeout: 200 * time.Millisecond,
+		OnDisconnect: func(_ transport.DownstreamSession) {
+			select {
+			case disconnected <- struct{}{}:
+			default:
+			}
+		},
+	})
+	srv.SetUpstreamSession(transport.SessionInfo{
+		Protocol:         transport.ProtoSV1,
+		ExtranoncePrefix: []byte{0x01, 0x02},
+		ExtranonceSize:   4,
+	})
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = srv.Serve(ctx, ln) }()
+
+	conn, err := net.Dial("tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	r := bufio.NewReader(conn)
+	dialAndCall(t, conn, r, 1, "mining.subscribe", []any{"bmminer/2.0.0 Antminer S21"})
+	dialAndCall(t, conn, r, 2, "mining.authorize", []any{"bc1q.s21", "x"})
+
+	// Drain outbound mining.notify frames concurrently while pushing every 70ms for 490ms (> 2.4x IdleReadTimeout).
+	doneRead := make(chan struct{})
+	go func() {
+		defer close(doneRead)
+		_ = conn.SetReadDeadline(time.Now().Add(700 * time.Millisecond))
+		for {
+			if _, err := sv1.ReadLineBounded(r, sv1.MaxLineBytes); err != nil {
+				return
+			}
+		}
+	}()
+	for i := 0; i < 7; i++ {
+		btc := sampleBTCJob(uint32(1700000100 + i))
+		srv.BroadcastJob(&transport.Job{
+			ID:         string(rune('a' + i)),
+			Coin:       transport.CoinBTC,
+			Clean:      false,
+			ReceivedAt: time.Now(),
+			BTC:        btc,
+		})
+		time.Sleep(70 * time.Millisecond)
+	}
+
+	select {
+	case <-disconnected:
+		t.Fatal("client disconnected despite outbound mining.notify refreshing read deadline")
+	default:
+	}
+	if got := len(srv.Sessions()); got != 1 {
+		t.Fatalf("expected 1 active session, got %d", got)
+	}
+	_ = conn.Close()
+	<-doneRead
+}

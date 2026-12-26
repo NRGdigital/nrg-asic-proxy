@@ -707,10 +707,75 @@ func shouldSendUpdateChannel(sentOnce bool, lastSent, newRate float32) bool {
 	return (diff / lastSent) > 0.15
 }
 
+const (
+	updateChannelNormalAlpha    = 0.25
+	updateChannelTuningAlpha    = 0.15
+	updateChannelNormalCooldown = 60 * time.Second
+	updateChannelTuningCooldown = 90 * time.Second
+	updateChannelNormalDeadband = 0.15
+	updateChannelTuningDeadband = 0.25
+)
+
+// updateChannelSmoother dampens SV2 UpdateChannel (0x16) emissions using EWMA smoothing,
+// a cooldown floor, and a drift deadband (widened during Vnish auto-tuning/initializing).
+type updateChannelSmoother struct {
+	ewma       float64
+	lastSent   float32
+	lastSentAt time.Time
+	sentOnce   bool
+}
+
+func newUpdateChannelSmoother(initialRate float32) *updateChannelSmoother {
+	return &updateChannelSmoother{lastSent: initialRate}
+}
+
+func (s *updateChannelSmoother) Evaluate(now time.Time, rawRate float32, tuning bool) (float32, bool) {
+	if rawRate <= 0 {
+		return 0, false
+	}
+	alpha := updateChannelNormalAlpha
+	cooldown := updateChannelNormalCooldown
+	deadband := updateChannelNormalDeadband
+	if tuning {
+		alpha = updateChannelTuningAlpha
+		cooldown = updateChannelTuningCooldown
+		deadband = updateChannelTuningDeadband
+	}
+	if s.ewma <= 0 {
+		s.ewma = float64(rawRate)
+	} else {
+		s.ewma = alpha*float64(rawRate) + (1-alpha)*s.ewma
+	}
+	smoothed := float32(s.ewma)
+	if !s.sentOnce || s.lastSent <= 0 {
+		return smoothed, true
+	}
+	if !s.lastSentAt.IsZero() && now.Sub(s.lastSentAt) < cooldown {
+		return 0, false
+	}
+	diff := smoothed - s.lastSent
+	if diff < 0 {
+		diff = -diff
+	}
+	if float64(diff/s.lastSent) <= deadband {
+		return 0, false
+	}
+	return smoothed, true
+}
+
+func (s *updateChannelSmoother) MarkSent(now time.Time, sentRate float32) {
+	s.lastSent = sentRate
+	s.lastSentAt = now
+	s.sentOnce = true
+}
+
+func isTuningState(state string) bool {
+	return strings.EqualFold(state, "auto-tuning") || strings.EqualFold(state, "initializing")
+}
+
 func runUpdateChannelLoop(ctx context.Context, slug string, tr *sv2.Client, agg *audit.Aggregator, worker string, initialRate float32) {
 	startedAt := time.Now()
-	lastSent := initialRate
-	sentOnce := false
+	smoother := newUpdateChannelSmoother(initialRate)
 	t := time.NewTicker(15 * time.Second)
 	defer t.Stop()
 	for {
@@ -719,29 +784,38 @@ func runUpdateChannelLoop(ctx context.Context, slug string, tr *sv2.Client, agg 
 			return
 		case <-t.C:
 			var asicHS, proxyHS float64
+			var tuning bool
 			snap := agg.Snapshot()
 			if worker != "" {
 				for _, w := range snap.Workers {
 					if strings.EqualFold(w.Worker, worker) {
 						asicHS = w.ASICReportedHS
 						proxyHS = w.ProxyHashrateHS
+						tuning = isTuningState(w.MinerState)
 						break
 					}
 				}
 			} else {
 				asicHS = snap.ASICReportedHS
 				proxyHS = snap.ProxyHashrateHS
+				for _, w := range snap.Workers {
+					if isTuningState(w.MinerState) {
+						tuning = true
+						break
+					}
+				}
 			}
-			rate := computeUpdateChannelRate(time.Since(startedAt), asicHS, proxyHS)
-			if !shouldSendUpdateChannel(sentOnce, lastSent, rate) {
+			now := time.Now()
+			rawRate := computeUpdateChannelRate(now.Sub(startedAt), asicHS, proxyHS)
+			rate, send := smoother.Evaluate(now, rawRate, tuning)
+			if !send {
 				continue
 			}
 			if err := tr.UpdateChannel(rate); err != nil {
 				log.Printf("sv2[%s]: UpdateChannel enqueue failed (worker=%q): %v", slug, worker, err)
 				continue
 			}
-			lastSent = rate
-			sentOnce = true
+			smoother.MarkSent(now, rate)
 		}
 	}
 }
@@ -990,6 +1064,53 @@ func startBTCRoute(ctx context.Context, cfg *config.Config, route config.RouteCo
 				g.showIdentity(g.active, worker, sess.RemoteIP)
 			}
 			g.mu.Unlock()
+
+			// In per-asic mode, immediately supersede any older session for the same (RemoteIP, worker)
+			// so daemon restarts (e.g. Vnish tuning/preset switches) leave zero overlapping SV2 channels.
+			if perASIC && worker != "" {
+				var staleIDs []uint64
+				var staleGroups []*poolGroup
+				mu.Lock()
+				for cid, og := range groups {
+					if cid == sess.ID || og == g {
+						continue
+					}
+					og.mu.Lock()
+					match := og.ip == sess.RemoteIP && strings.EqualFold(og.worker, worker)
+					og.mu.Unlock()
+					if match {
+						delete(groups, cid)
+						staleIDs = append(staleIDs, cid)
+						staleGroups = append(staleGroups, og)
+					}
+				}
+				if wgOld := waiting[sess.RemoteIP]; wgOld != nil && wgOld != g {
+					wgOld.mu.Lock()
+					match := strings.EqualFold(wgOld.worker, worker)
+					wgOld.mu.Unlock()
+					if match {
+						delete(waiting, sess.RemoteIP)
+						staleGroups = append(staleGroups, wgOld)
+					}
+				}
+				mu.Unlock()
+
+				for _, og := range staleGroups {
+					og.mu.Lock()
+					og.handoff = false
+					og.clientID = 0
+					for pid := range og.pools {
+						og.book.Invalidate(pid)
+					}
+					og.cancel()
+					og.mu.Unlock()
+				}
+				for _, oldID := range staleIDs {
+					log.Printf("sv1[%s]: superseded stale session id=%d with id=%d (worker=%q ip=%s)",
+						route.ID, oldID, sess.ID, worker, sess.RemoteIP)
+					it.btcSrv.CloseClient(oldID)
+				}
+			}
 			return true, nil
 		},
 		OnDisconnect: func(sess transport.DownstreamSession) {

@@ -292,3 +292,85 @@ func TestUnknownASICModelProxiesCleanly(t *testing.T) {
 		t.Fatalf("expected unknown model to proxy cleanly and report telemetry, got %+v", snap)
 	}
 }
+
+func TestPerASICRapidReconnectSupersedesOldSession(t *testing.T) {
+	t.Parallel()
+	pool, err := sv1test.Start([]byte{0xc1, 1, 2, 3}, 4, 0x1fffe000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+
+	route, err := config.NormalizeRouteConfig(config.RouteConfig{
+		Coin: "BTC", ListenAddr: ln.Addr().String(),
+		SV2Channel: "per-asic", UpstreamMode: "passthrough",
+		Upstreams: []config.UpstreamPoolConfig{
+			{ID: "pool", URL: "stratum+tcp://" + pool.Addr(), Enabled: true, WeightPct: 100},
+		},
+	}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	var wg sync.WaitGroup
+	it := startBTCRoute(ctx, &config.Config{}, route, &wg, ln, nil)
+	t.Cleanup(func() { cancel(); wg.Wait() })
+
+	// Client A connects and authorizes as bc1qtest.S2101.
+	minerA := sv1.NewClient(ln.Addr().String(), sv1.WithClientCredentials("bc1qtest.S2101", "x"))
+	t.Cleanup(func() { _ = minerA.Close() })
+	if _, err := minerA.Connect(ctx); err != nil {
+		t.Fatal(err)
+	}
+	sendTestSV1Job(pool, 0xe1)
+	jobA := nextTestEvent(t, ctx, minerA, transport.EvJob).Job
+	if jobA == nil {
+		t.Fatal("expected Client A to receive initial job")
+	}
+
+	// Keep Client A open; connect Client B with identical IP + worker (simulating Vnish daemon restart).
+	minerB := sv1.NewClient(ln.Addr().String(), sv1.WithClientCredentials("bc1qtest.S2101", "x"))
+	t.Cleanup(func() { _ = minerB.Close() })
+	sessB, err := minerB.Connect(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Client A must be disconnected promptly (EvDown).
+	nextTestEvent(t, ctx, minerA, transport.EvDown)
+
+	// Only 1 active downstream session should remain.
+	deadline := time.Now().Add(1 * time.Second)
+	for len(it.btcSrv.Sessions()) != 1 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := len(it.btcSrv.Sessions()); got != 1 {
+		t.Fatalf("expected exactly 1 active session after supersede, got %d", got)
+	}
+
+	// Client B receives a clean job and submits an accepted share with 0 rejects.
+	sendTestSV1Job(pool, 0xe2)
+	jobB := nextTestEvent(t, ctx, minerB, transport.EvJob).Job
+	en2 := bytes.Repeat([]byte{0x55}, sessB.ExtranonceSize)
+	if err := minerB.Submit(ctx, transport.Share{
+		Worker: "bc1qtest.S2101", JobID: jobB.ID, Extranonce: en2, Nonce: 77,
+		Version: jobB.BTC.Version, NTime: jobB.BTC.NTime, SubmittedAt: time.Now(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	snap := it.agg.Snapshot()
+	for snap.Accepted < 1 && ctx.Err() == nil {
+		time.Sleep(5 * time.Millisecond)
+		snap = it.agg.Snapshot()
+	}
+	if snap.Accepted != 1 || snap.Rejected != 0 {
+		t.Fatalf("expected Client B share accepted with 0 rejects, got %+v", snap)
+	}
+}

@@ -524,6 +524,7 @@ const dashboardHTML = `<!doctype html>
   .divergence-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; vertical-align: middle; margin-left: 6px; cursor: help; }
   .divergence-dot.good { background: var(--good); }
   .divergence-dot.warn { background: var(--warn); }
+  .divergence-dot.tuning { background: var(--cyan); }
   .table-wrap { overflow-x: auto; }
   table { width: 100%; border-collapse: collapse; font-size: 13px; }
   th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--border); vertical-align: middle; }
@@ -1255,7 +1256,13 @@ function renderWorkers(rs) {
     } else if (!w.asic_model || w.asic_model === 'unknown') {
       matrixNote = '\n— Hardware Matrix —\nUnknown model supported! Anonymous telemetry helps add this miner to the matrix.';
     }
-    const modelTip = 'Miner IP: ' + (w.remote_ip || '—') + '\nUser-Agent: ' + (w.user_agent || '—') + '\n:4028 Probe: ' + (w.probe_status || 'pending') + '\nFW Build: ' + (w.firmware_string || '—') + '\nSource: ' + (w.detect_source || 'unknown') + matrixNote;
+    let vnishNote = '';
+    if (w.miner_state) vnishNote += '\nState: ' + w.miner_state;
+    if (w.preset_watts > 0) vnishNote += '\nPreset: ' + w.preset_watts + ' W';
+    if (w.efficiency_j_th > 0) vnishNote += '\nEfficiency: ' + Number(w.efficiency_j_th).toFixed(2) + ' J/TH';
+    if (w.voltage_mv > 0 || w.freq_mhz > 0) vnishNote += '\nBoard: ' + (w.voltage_mv > 0 ? w.voltage_mv + ' mV' : '—') + ' · ' + (w.freq_mhz > 0 ? Math.round(w.freq_mhz) + ' MHz' : '—');
+    if (w.fan_duty_pct > 0) vnishNote += '\nFan Duty: ' + w.fan_duty_pct + '%';
+    const modelTip = 'Miner IP: ' + (w.remote_ip || '—') + '\nUser-Agent: ' + (w.user_agent || '—') + '\n:4028 Probe: ' + (w.probe_status || 'pending') + '\nFW Build: ' + (w.firmware_string || '—') + '\nSource: ' + (w.detect_source || 'unknown') + vnishNote + matrixNote;
     const rejPct = (w.reject_pct || 0).toFixed(2) + '%';
     const deltaStr = w.rate_delta_pct != null ? ((w.rate_delta_pct >= 0 ? '+' : '') + w.rate_delta_pct.toFixed(1) + '%') : '—';
     const accTip = 'Accepted: ' + (w.accepted||0) + '\nRejected: ' + (w.rejected||0) + ' (' + rejPct + ')' + (w.last_reject_reason ? '\nLast Reject: ' + w.last_reject_reason : '') + '\nStale Drops: ' + (w.dropped_stale||0) + '\nDup Drops: ' + (w.dropped_dup||0) + '\nLast Share: ' + fmtAge(w.last_share_age_sec) + (w.asic_reported_hs > 0 ? '\nRate Delta: ' + deltaStr : '');
@@ -1279,7 +1286,7 @@ function renderWorkers(rs) {
     const accCell = '<span class="cell-tip mono nowrap" data-tip="'+esc(accTip)+'">'+esc(w.accepted||0)+'/'+esc(w.rejected||0)+'</span>';
     const isColdStart = (w.accepted || 0) < 5 || (w.uptime_sec || 0) < 60;
     const tip = esc(w.rate_indicator_tip);
-    const statusDot = w.rate_indicator === 'good' || w.rate_indicator === 'warn'
+    const statusDot = w.rate_indicator === 'good' || w.rate_indicator === 'warn' || w.rate_indicator === 'tuning'
       ? '<span class="divergence-dot '+w.rate_indicator+'" tabindex="0" role="img" aria-label="'+tip+'" data-tip="'+tip+'"></span>'
       : '';
     const rateCell = isColdStart

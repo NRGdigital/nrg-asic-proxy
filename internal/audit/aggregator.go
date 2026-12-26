@@ -63,6 +63,12 @@ type WorkerStats struct {
 	PowerWatts       float64           `json:"power_watts,omitempty"`
 	TempMaxC         float64           `json:"temp_max_c,omitempty"`
 	FanRPM           int               `json:"fan_rpm,omitempty"`
+	MinerState       string            `json:"miner_state,omitempty"`
+	EfficiencyJTH    float64           `json:"efficiency_j_th,omitempty"`
+	VoltageMV        int               `json:"voltage_mv,omitempty"`
+	FreqMHz          float64           `json:"freq_mhz,omitempty"`
+	FanDutyPct       int               `json:"fan_duty_pct,omitempty"`
+	PresetWatts      int               `json:"preset_watts,omitempty"`
 	LastShareAgeSec  *int64            `json:"last_share_age_sec,omitempty"`
 	LastSeen         time.Time         `json:"last_seen"`
 	firstSeen        time.Time
@@ -621,6 +627,24 @@ func (a *Aggregator) RecordASICSnapshot(snap asicapi.Snapshot) {
 		if snap.FanRPM > 0 {
 			ws.FanRPM = snap.FanRPM
 		}
+		if snap.MinerState != "" {
+			ws.MinerState = snap.MinerState
+		}
+		if snap.EfficiencyJTH > 0 {
+			ws.EfficiencyJTH = snap.EfficiencyJTH
+		}
+		if snap.VoltageMV > 0 {
+			ws.VoltageMV = snap.VoltageMV
+		}
+		if snap.FreqMHz > 0 {
+			ws.FreqMHz = snap.FreqMHz
+		}
+		if snap.FanDutyPct > 0 {
+			ws.FanDutyPct = snap.FanDutyPct
+		}
+		if snap.PresetWatts > 0 {
+			ws.PresetWatts = snap.PresetWatts
+		}
 	}
 }
 
@@ -686,8 +710,12 @@ func (a *Aggregator) Snapshot() LiveSnapshot {
 
 		cp.UptimeSec = max(0, int64(now.Sub(startRef).Seconds()))
 		// Compare the displayed rolling rate before rounding the percentage.
+		isTuning := strings.EqualFold(cp.MinerState, "auto-tuning") || strings.EqualFold(cp.MinerState, "initializing")
 		cp.RateIndicator = "none"
-		if cp.UptimeSec >= indicatorWarmupSec && cp.Accepted >= indicatorWarmupAccepted && cp.RateDeltaPct != nil {
+		if isTuning {
+			cp.RateIndicator = "tuning"
+			cp.RateIndicatorTip = fmt.Sprintf("Miner is currently %s (hashrate variance is expected)", cp.MinerState)
+		} else if cp.UptimeSec >= indicatorWarmupSec && cp.Accepted >= indicatorWarmupAccepted && cp.RateDeltaPct != nil {
 			if cp.ProxyHashrateHS >= 0.8*cp.ASICReportedHS {
 				cp.RateIndicator = "good"
 				cp.RateIndicatorTip = "Proxy rate is within 20% of :4028 ASIC API or higher"

@@ -29,6 +29,8 @@ const (
 	DefaultOutageKeepalive = 45 * time.Second
 	DefaultMaxNTimeDrift   = 300 * time.Second
 	DefaultOutageBuffer    = 512
+	DefaultKeepAlivePeriod = 30 * time.Second
+	DefaultIdleReadTimeout = 180 * time.Second
 	defaultVersionMask     = uint32(0x1fffe000)
 	maxRetainedJobs        = 64
 )
@@ -45,6 +47,8 @@ type ServerConfig struct {
 	OutageKeepalive    time.Duration
 	MaxNTimeDrift      time.Duration
 	OutageBufferShares int
+	KeepAlivePeriod    time.Duration
+	IdleReadTimeout    time.Duration
 	DefaultDifficulty  float64
 	Telemetry          telemetry.Sink
 	Now                func() time.Time
@@ -70,6 +74,7 @@ type dispatchedWork struct {
 type downstreamClient struct {
 	id              uint64
 	conn            net.Conn
+	idleTimeout     time.Duration
 	writeMu         sync.Mutex
 	mu              sync.Mutex
 	session         transport.DownstreamSession
@@ -95,6 +100,13 @@ type downstreamClient struct {
 	pendingClean    bool
 	seenShares      map[string]struct{}
 	closed          bool
+}
+
+func (dc *downstreamClient) refreshReadDeadline() {
+	if dc.idleTimeout <= 0 {
+		return
+	}
+	_ = dc.conn.SetReadDeadline(time.Now().Add(dc.idleTimeout))
 }
 
 func (dc *downstreamClient) sendJSON(v any, sink telemetry.Sink, routeID, proto, poolSlug string) error {
@@ -173,11 +185,15 @@ func (dc *downstreamClient) sendNotify(job *transport.Job, clean bool, sink tele
 		folded.BTC.CoinbasePrefix = cb1
 		job = folded
 	}
-	return dc.sendJSON(map[string]any{
+	err := dc.sendJSON(map[string]any{
 		"id":     nil,
 		"method": "mining.notify",
 		"params": transport.SV1Notify(job.ID, job.BTC, clean),
 	}, sink, routeID, proto, poolSlug)
+	if err == nil {
+		dc.refreshReadDeadline()
+	}
+	return err
 }
 
 func (dc *downstreamClient) sendDifficulty(diff float64, sink telemetry.Sink, routeID, proto, poolSlug string) error {
@@ -231,6 +247,12 @@ func NewServer(cfg ServerConfig) *Server {
 	}
 	if cfg.OutageBufferShares <= 0 {
 		cfg.OutageBufferShares = DefaultOutageBuffer
+	}
+	if cfg.KeepAlivePeriod <= 0 {
+		cfg.KeepAlivePeriod = DefaultKeepAlivePeriod
+	}
+	if cfg.IdleReadTimeout <= 0 {
+		cfg.IdleReadTimeout = DefaultIdleReadTimeout
 	}
 	if cfg.DefaultDifficulty <= 0 {
 		cfg.DefaultDifficulty = 1024
@@ -803,6 +825,10 @@ func (s *Server) allocateExtranonceLocked(up transport.SessionInfo) (en1 []byte,
 }
 
 func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
+	if tc, ok := conn.(*net.TCPConn); ok && s.cfg.KeepAlivePeriod > 0 {
+		_ = tc.SetKeepAlive(true)
+		_ = tc.SetKeepAlivePeriod(s.cfg.KeepAlivePeriod)
+	}
 	id := s.nextClientID.Add(1)
 	host, _, _ := net.SplitHostPort(conn.RemoteAddr().String())
 	if host == "" {
@@ -821,6 +847,7 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
 	dc := &downstreamClient{
 		id:          id,
 		conn:        conn,
+		idleTimeout: s.cfg.IdleReadTimeout,
 		perASIC:     s.cfg.PerASIC,
 		pendingDiff: initDiff,
 		work:        make(map[string]dispatchedWork),
@@ -879,6 +906,7 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
 
 	br := bufio.NewReaderSize(conn, 64*1024)
 	for {
+		dc.refreshReadDeadline()
 		line, err := ReadLineBounded(br, MaxLineBytes)
 		if err != nil {
 			return
