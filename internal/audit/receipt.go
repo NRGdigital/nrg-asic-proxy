@@ -30,14 +30,16 @@ type RTTStats struct {
 // ReceiptASIC holds privacy-preserving hardware and firmware identity.
 // Never store raw wallet addresses or IP addresses here.
 type ReceiptASIC struct {
-	Model            string   `json:"model"`
-	ModelSource      string   `json:"model_source"` // user_agent | asic_api | cli | unknown
-	Vendor           string   `json:"vendor"`       // bitmain | microbt | canaan | bitaxe | other | unknown
-	FirmwareFamily   string   `json:"firmware_family"`
-	FirmwareString   string   `json:"firmware_string"`
-	UserAgent        string   `json:"user_agent"`
-	WalletHashPrefix string   `json:"wallet_hash_prefix"` // first 12 lowercase hex chars of SHA-256(wallet)
-	NameplateHS      *float64 `json:"nameplate_hs"`
+	// ModelCounts is present for mixed fleets. ModelSource stays a v1 detection source.
+	ModelCounts      map[string]int `json:"model_counts,omitempty"`
+	Model            string         `json:"model"`
+	ModelSource      string         `json:"model_source"` // user_agent | asic_api | cli | unknown
+	Vendor           string         `json:"vendor"`       // bitmain | microbt | canaan | bitaxe | other | unknown
+	FirmwareFamily   string         `json:"firmware_family"`
+	FirmwareString   string         `json:"firmware_string"`
+	UserAgent        string         `json:"user_agent"`
+	WalletHashPrefix string         `json:"wallet_hash_prefix"` // first 12 lowercase hex chars of SHA-256(wallet)
+	NameplateHS      *float64       `json:"nameplate_hs"`
 }
 
 // ReceiptHashrate captures share-calibrated proxy vs ASIC-reported hashrate.

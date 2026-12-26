@@ -5,13 +5,16 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"math/big"
 	"net"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/NRGdigital/nrg-asic-proxy/internal/asicapi"
 	"github.com/NRGdigital/nrg-asic-proxy/internal/audit"
 	"github.com/NRGdigital/nrg-asic-proxy/internal/config"
 	"github.com/NRGdigital/nrg-asic-proxy/internal/router"
@@ -19,6 +22,7 @@ import (
 	"github.com/NRGdigital/nrg-asic-proxy/internal/sv1/sv1test"
 	"github.com/NRGdigital/nrg-asic-proxy/internal/sv2"
 	"github.com/NRGdigital/nrg-asic-proxy/internal/sv2/sv2test"
+	"github.com/NRGdigital/nrg-asic-proxy/internal/telemetry"
 	"github.com/NRGdigital/nrg-asic-proxy/internal/transport"
 	"github.com/NRGdigital/nrg-asic-proxy/internal/zec"
 	"github.com/NRGdigital/nrg-asic-proxy/internal/zec/zectest"
@@ -270,7 +274,40 @@ func TestE2E_GoReceiptAcceptedByWorker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, err := audit.MarshalPretty(rec)
+	checkWorkerReceipt(t, rec)
+}
+
+func TestFleetReceiptPopulatesASICBenchmark(t *testing.T) {
+	a := audit.NewAggregator("btc-sha256d", transport.CoinBTC, "sv1->sv1", "nrg-monster-solo")
+	now := time.Now().UTC().Add(-time.Hour)
+	a.SetClock(func() time.Time { return now })
+	a.SyncSessions([]transport.DownstreamSession{
+		{Worker: "a", UserAgent: "Antminer S19 XP/2.0.0"},
+		{Worker: "b", UserAgent: "Antminer S19 XP/2.0.0"},
+	})
+	for _, w := range []string{"a", "b"} {
+		a.RecordASICSnapshot(asicapi.Snapshot{Worker: w, HashrateHS: 60e12})
+		a.Emit(telemetry.TelemetryEvent{Worker: w, Kind: telemetry.KindShareAck, Accepted: true, Work: big.NewInt(60e12 * 3600)})
+	}
+	now = now.Add(time.Hour)
+	rec, err := a.BuildReceipt(audit.ReceiptParams{SetupMode: "server", ProtocolMode: "sv1->sv1", UpstreamProtocol: "sv1", UpstreamMode: "aggregate", PoolSlug: "nrg-monster-solo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.ASIC.Model != "Antminer S19 XP" || rec.HiddenFee == nil || rec.HiddenFee.Ratio != 1 {
+		t.Fatalf("unexpected receipt: %+v", rec)
+	}
+	checkWorkerReceipt(t, rec)
+}
+
+func checkWorkerReceipt(t *testing.T, rec *audit.Receipt) {
+	t.Helper()
+	reporter := audit.NewReporter(audit.ReporterConfig{ReceiptDir: t.TempDir(), NoReport: true})
+	path, uploaded, _, err := reporter.Submit(t.Context(), rec, true)
+	if err != nil || uploaded {
+		t.Fatalf("dry-run upload=%v err=%v", uploaded, err)
+	}
+	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -283,15 +320,25 @@ import { FakeD1 } from "file:///` + strings.ReplaceAll(mustAbs(t, fakePath), "\\
 const chunks = [];
 for await (const c of process.stdin) chunks.push(c);
 const body = Buffer.concat(chunks).toString("utf8");
+const env = { DB: new FakeD1() };
 const res = await worker.fetch(new Request("https://asic-api.nrg.monster/v1/audits", {
   method: "POST",
   headers: { "Content-Type": "application/json" },
   body,
-}), { DB: new FakeD1() });
+}), env);
 if (res.status !== 201) {
   console.error(res.status, await res.text());
   process.exit(1);
 }
+const receipt = JSON.parse(body);
+if (receipt.setup_mode === "server") {
+  const response = await worker.fetch(new Request("http://localhost/v1/benchmarks/asics"), env);
+  const row = (await response.json()).data.rows.find(r => r.model === "Antminer S19 XP");
+  if (row?.live?.samples !== 1 || row.top_firmware[0]?.firmware_family !== "bitmain_stock") {
+    throw new Error("Fleet receipt missing from live ASIC benchmark");
+  }
+}
+env.DB.close();
 console.log("OK_201");
 `
 	cmd := exec.Command("node", "--input-type=module", "-e", script)

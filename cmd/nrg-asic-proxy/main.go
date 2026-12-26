@@ -91,17 +91,35 @@ func (rm *routeManager) ListRoutes() []config.RouteConfig {
 	return out
 }
 
+func (it *routeRuntime) sessions() []transport.DownstreamSession {
+	if it.btcSrv != nil {
+		return it.btcSrv.Sessions()
+	}
+	if it.zecSrv != nil {
+		return it.zecSrv.Sessions()
+	}
+	return nil
+}
+
+// Manual endpoints are configured globally. Match the route by login or IP
+// when several listeners are running.
+func (it *routeRuntime) matchesMiner(worker, endpoint string) bool {
+	host, _, _ := net.SplitHostPort(strings.TrimPrefix(endpoint, "tcp://"))
+	for _, sess := range it.sessions() {
+		if strings.EqualFold(sess.Worker, worker) || (host != "" && sess.RemoteIP == host) {
+			return true
+		}
+	}
+	return false
+}
+
 func (rm *routeManager) Snapshots() []audit.LiveSnapshot {
 	rm.mu.RLock()
 	items := append([]*routeRuntime(nil), rm.items...)
 	rm.mu.RUnlock()
 	out := make([]audit.LiveSnapshot, 0, len(items))
 	for _, it := range items {
-		if it.btcSrv != nil {
-			it.agg.SyncSessions(it.btcSrv.Sessions())
-		} else if it.zecSrv != nil {
-			it.agg.SyncSessions(it.zecSrv.Sessions())
-		}
+		it.agg.SyncSessions(it.sessions())
 		out = append(out, it.agg.Snapshot())
 	}
 	return out
@@ -215,13 +233,14 @@ func (rm *routeManager) startLocked(routes []config.RouteConfig, asicAPIs map[st
 				rm.mu.RLock()
 				items := append([]*routeRuntime(nil), rm.items...)
 				rm.mu.RUnlock()
-				if pErr != nil {
-					for _, it := range items {
-						it.agg.SetProbeStatus("", worker, "unreachable")
-					}
-					continue
-				}
 				for _, it := range items {
+					if len(items) > 1 && !it.matchesMiner(worker, ep) {
+						continue
+					}
+					if pErr != nil {
+						it.agg.SetProbeStatus("", worker, "unreachable")
+						continue
+					}
 					it.agg.RecordASICSnapshot(snap)
 				}
 			}
@@ -233,22 +252,17 @@ func (rm *routeManager) startLocked(routes []config.RouteConfig, asicAPIs map[st
 			rm.mu.RUnlock()
 			now := time.Now()
 			for _, it := range items {
-				var sessions []transport.DownstreamSession
-				if it.btcSrv != nil {
-					sessions = it.btcSrv.Sessions()
-				} else if it.zecSrv != nil {
-					sessions = it.zecSrv.Sessions()
-				}
-				for _, sess := range sessions {
+				for _, sess := range it.sessions() {
 					ip := strings.TrimSpace(sess.RemoteIP)
 					if ip == "" || manualIPs[ip] {
 						continue
 					}
 					cacheMu.Lock()
-					ent, exists := cache[ip]
+					cacheKey := it.route.ID + "\x00" + ip
+					ent, exists := cache[cacheKey]
 					if !exists {
 						ent = &probeCacheEntry{}
-						cache[ip] = ent
+						cache[cacheKey] = ent
 					}
 					if ent.probing || (!ent.lastAttempt.IsZero() && now.Sub(ent.lastAttempt) < 30*time.Second) {
 						cacheMu.Unlock()
@@ -259,10 +273,11 @@ func (rm *routeManager) startLocked(routes []config.RouteConfig, asicAPIs map[st
 					cacheMu.Unlock()
 
 					worker := sess.Worker
-					go func(targetIP, targetWorker string, curItems []*routeRuntime) {
+					it.agg.SetProbeStatus(ip, worker, "pending")
+					go func(targetIP, targetWorker string) {
 						defer func() {
 							cacheMu.Lock()
-							if e, ok := cache[targetIP]; ok {
+							if e, ok := cache[cacheKey]; ok {
 								e.probing = false
 							}
 							cacheMu.Unlock()
@@ -270,15 +285,11 @@ func (rm *routeManager) startLocked(routes []config.RouteConfig, asicAPIs map[st
 						ep := "tcp://" + net.JoinHostPort(strings.Trim(targetIP, "[]"), "4028")
 						snap, pErr := autoPoller.Poll(genCtx, targetWorker, ep)
 						if pErr != nil {
-							for _, cit := range curItems {
-								cit.agg.SetProbeStatus(targetIP, targetWorker, "unreachable")
-							}
+							it.agg.SetProbeStatus(targetIP, targetWorker, "unreachable")
 							return
 						}
-						for _, cit := range curItems {
-							cit.agg.RecordASICSnapshot(snap)
-						}
-					}(ip, worker, items)
+						it.agg.RecordASICSnapshot(snap)
+					}(ip, worker)
 				}
 			}
 		}
@@ -417,6 +428,8 @@ func main() {
 		rm.mu.RUnlock()
 		results := make([]map[string]any, 0, len(items))
 		for _, it := range items {
+			// Manual submissions can run before the first live dashboard refresh.
+			it.agg.SyncSessions(it.sessions())
 			snap := it.agg.Snapshot()
 			upProto := "sv1"
 			if strings.Contains(snap.ProtocolMode, "sv2") {
@@ -444,7 +457,7 @@ func main() {
 				MinBaselineSec:   cfg.MinBaselineSec,
 				MinBaselineShare: cfg.MinBaselineShares,
 				Capabilities: audit.ReceiptCapabilities{
-					ASICAPI:        len(rm.ListASICAPIs()) > 0,
+					ASICAPI:        len(items) == 1 && len(rm.ListASICAPIs()) > 0,
 					MultiWorker:    len(snap.Workers) > 1,
 					Aggregation:    it.route.UpstreamMode == "aggregate",
 					SV2Translation: upProto == "sv2",

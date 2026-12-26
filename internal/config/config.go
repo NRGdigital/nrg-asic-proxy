@@ -17,7 +17,7 @@ import (
 )
 
 // Version is overridden at release build time via -ldflags.
-var Version = "0.3.0"
+var Version = "0.3.1"
 
 const (
 	ModeRig               = "rig"

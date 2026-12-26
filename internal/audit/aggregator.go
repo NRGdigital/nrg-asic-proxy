@@ -70,6 +70,9 @@ type WorkerStats struct {
 	recentWork       []shareSample
 	longWork         []shareSample
 	lastShareAt      time.Time
+	connected        bool
+	vendor           string
+	rateKey          string
 }
 
 // RouteUpstreamSummary exposes active pool split weights on GET /api/live.
@@ -204,12 +207,9 @@ type Aggregator struct {
 	workerAliases    map[string]string
 	ipToWorker       map[string]string
 	listenPort       int
-	lastASICModel    string
-	lastASICVendor   string
-	lastFirmware     string
-	lastFirmwareStr  string
+	apiActive        bool
 	asicSamples      int64
-	asicReportedSum  float64
+	deviceRates      map[string]deviceRate
 	asicReportedLast float64
 	minBaselineSec   int
 	minBaselineShare int
@@ -231,6 +231,7 @@ func NewAggregator(routeID string, coin transport.Coin, protocolMode, poolSlug s
 		upstreamStatus:   "WAITING FOR WORK",
 		acceptedWork:     big.NewInt(0),
 		workers:          make(map[string]*WorkerStats),
+		deviceRates:      make(map[string]deviceRate),
 		workerAliases:    make(map[string]string),
 		ipToWorker:       make(map[string]string),
 		minBaselineSec:   1800,
@@ -318,6 +319,9 @@ func (a *Aggregator) setWorkerIdentity(minerLogin, upstreamIdentity, remoteIP st
 				if stray.LastRejectReason != "" && ws.LastRejectReason == "" {
 					ws.LastRejectReason = stray.LastRejectReason
 				}
+				if ws.rateKey == "" {
+					ws.rateKey = stray.rateKey
+				}
 				delete(a.workers, up)
 			}
 		}
@@ -376,6 +380,7 @@ func (a *Aggregator) SetProbeStatus(ip, worker, status string) {
 	for _, ws := range a.workers {
 		if (worker != "" && strings.EqualFold(ws.Worker, worker)) || (ip != "" && ws.RemoteIP == ip) {
 			ws.ProbeStatus = status
+			a.apiActive = true
 		}
 	}
 }
@@ -545,6 +550,9 @@ func (a *Aggregator) SyncSessions(sessions []transport.DownstreamSession) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.connectedSess = len(sessions)
+	for _, w := range a.workers {
+		w.connected = false
+	}
 	now := a.now()
 	for _, sess := range sessions {
 		if sess.Worker == "" {
@@ -554,6 +562,7 @@ func (a *Aggregator) SyncSessions(sessions []transport.DownstreamSession) {
 		if ws == nil {
 			continue
 		}
+		ws.connected = true
 		if sess.RemoteIP != "" {
 			ws.RemoteIP = sess.RemoteIP
 			a.ipToWorker[sess.RemoteIP] = ws.Worker
@@ -576,42 +585,21 @@ func (a *Aggregator) RecordASICSnapshot(snap asicapi.Snapshot) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
-	if snap.Model != "" && snap.Model != "unknown" {
-		a.lastASICModel = snap.Model
-	}
-	if snap.Vendor != "" && snap.Vendor != "unknown" {
-		a.lastASICVendor = snap.Vendor
-	}
-	if snap.FirmwareFamily != "" && snap.FirmwareFamily != "unknown" {
-		a.lastFirmware = snap.FirmwareFamily
-	}
-	if snap.FirmwareString != "" {
-		a.lastFirmwareStr = snap.FirmwareString
-	}
-	if snap.HashrateHS > 0 {
-		a.asicSamples++
-		a.asicReportedSum += snap.HashrateHS
-		a.asicReportedLast = snap.HashrateHS
-	}
 	if snap.RTT > 0 {
 		appendBounded(&a.lanRTTs, float64(snap.RTT.Microseconds())/1000.0)
 	}
-	ws := a.ensureWorkerLocked(snap.Worker, snap.Model, snap.FirmwareFamily, snap.CapturedAt)
-	if ws == nil && snap.Endpoint != "" {
-		// Also match by miner IP when :4028 alias differs from Stratum worker name.
-		epHost := strings.TrimPrefix(snap.Endpoint, "tcp://")
-		if idx := strings.LastIndexByte(epHost, ':'); idx > 0 {
-			epHost = epHost[:idx]
-		}
-		for _, cand := range a.workers {
-			if cand.RemoteIP != "" && cand.RemoteIP == epHost {
-				ws = cand
-				break
-			}
-		}
+	worker := snap.Worker
+	if matched := a.ipToWorker[endpointHost(snap.Endpoint)]; matched != "" {
+		worker = matched
 	}
+	ws := a.ensureWorkerLocked(worker, snap.Model, snap.FirmwareFamily, snap.CapturedAt)
+	a.recordRateLocked(ws, snap.Endpoint, snap.HashrateHS)
 	if ws != nil {
 		ws.ProbeStatus = "ok"
+		switch snap.Vendor {
+		case "bitmain", "microbt", "canaan", "bitaxe", "other":
+			ws.vendor = snap.Vendor
+		}
 		if snap.Model != "" && snap.Model != "unknown" {
 			ws.ASICModel = snap.Model
 			ws.DetectSource = "asic_api"
@@ -799,18 +787,14 @@ func (a *Aggregator) BuildReceipt(p ReceiptParams) (*Receipt, error) {
 		accuracy = "baseline"
 	}
 
-	var asicReported *float64
-	if a.asicSamples > 0 {
-		avg := a.asicReportedSum / float64(a.asicSamples)
-		asicReported = &avg
-	}
+	asicReported := a.fleetRateLocked()
+	p.Capabilities.ASICAPI = p.Capabilities.ASICAPI || a.apiActive || a.asicSamples > 0
+	p.Capabilities.MultiWorker = p.Capabilities.MultiWorker || len(a.workers) > 1
 
 	var hiddenFee *ReceiptHiddenFee
 	if asicReported != nil && *asicReported > 0 && a.accepted > 0 {
 		ratio := round4(proxyHS / *asicReported)
 		if ratio > 0 {
-			rLow := proxyHS / *asicReported
-			_ = rLow
 			verdict := "insufficient_data"
 			if a.accepted >= int64(a.minBaselineShare) {
 				if (ciHigh / *asicReported) < 0.96 {
@@ -834,34 +818,7 @@ func (a *Aggregator) BuildReceipt(p ReceiptParams) (*Receipt, error) {
 	wanRTT := computeRTTStats(a.wanRTTs)
 	tier := LatencyTier(wanRTT.P50, wanRTT.Samples)
 
-	model := p.ModelOverride
-	modelSrc := "cli"
-	if model == "" {
-		if a.lastASICModel != "" {
-			model = a.lastASICModel
-			modelSrc = "asic_api"
-		} else {
-			model = "unknown"
-			modelSrc = "unknown"
-		}
-	}
-	vendor := p.VendorOverride
-	if vendor == "" {
-		if a.lastASICVendor != "" {
-			vendor = a.lastASICVendor
-		} else {
-			vendor = "unknown"
-		}
-	}
-	fwFamily := p.FirmwareFamily
-	if fwFamily == "" {
-		fwFamily = a.lastFirmware
-	}
-	fwFamily = normalizeFirmwareFamily(vendor, fwFamily)
-	fwStr := p.FirmwareString
-	if fwStr == "" {
-		fwStr = a.lastFirmwareStr
-	}
+	hardware := a.receiptHardwareLocked(p)
 
 	id, err := NewReceiptID()
 	if err != nil {
@@ -884,10 +841,9 @@ func (a *Aggregator) BuildReceipt(p ReceiptParams) (*Receipt, error) {
 		pools = []ReceiptPool{}
 	}
 
-	walletHash := ""
 	if strings.TrimSpace(p.Wallet) != "" {
 		sum := sha256.Sum256([]byte(strings.TrimSpace(p.Wallet)))
-		walletHash = hex.EncodeToString(sum[:])[:12]
+		hardware.WalletHashPrefix = hex.EncodeToString(sum[:])[:12]
 	}
 
 	r := &Receipt{
@@ -909,16 +865,7 @@ func (a *Aggregator) BuildReceipt(p ReceiptParams) (*Receipt, error) {
 		DurationSec:      dur,
 		ActiveMiningSec:  activeSec,
 		WorkerCount:      len(a.workers),
-		ASIC: ReceiptASIC{
-			Model:            model,
-			ModelSource:      modelSrc,
-			Vendor:           vendor,
-			FirmwareFamily:   fwFamily,
-			FirmwareString:   fwStr,
-			UserAgent:        p.UserAgent,
-			WalletHashPrefix: walletHash,
-			NameplateHS:      p.NameplateHS,
-		},
+		ASIC:             hardware,
 		Hashrate: ReceiptHashrate{
 			ProxyVerifiedHS: proxyHS,
 			ASICReportedHS:  asicReported,
@@ -993,10 +940,10 @@ func (a *Aggregator) ensureWorkerLocked(worker, model, fw string, at time.Time) 
 		if ws.firstSeen.IsZero() {
 			ws.firstSeen = at
 		}
-		if model != "" && model != "unknown" {
+		if model != "" && model != "unknown" && ws.DetectSource != "asic_api" {
 			ws.ASICModel = model
 		}
-		if fw != "" && fw != "unknown" {
+		if fw != "" && fw != "unknown" && ws.DetectSource != "asic_api" {
 			ws.Firmware = fw
 		}
 	}
