@@ -413,3 +413,78 @@ func TestFirmwareChangeResetsWorkerStats(t *testing.T) {
 		}
 	}
 }
+
+func TestSteadyStateObservedDevFee(t *testing.T) {
+	base := time.Unix(1766530000, 0).UTC()
+	now := base
+	agg := NewAggregator("btc-sha256d", transport.CoinBTC, "sv1->sv2", "nrg-monster-btc-sv2")
+	agg.SetClock(func() time.Time { return now })
+
+	rep := 1.77
+	// 1. Auto-tuning window (20m, 60 shares) must NOT populate ObservedDevFeePct.
+	agg.RecordASICSnapshot(asicapi.Snapshot{
+		Worker: "S2101", Endpoint: "tcp://10.10.50.143:4028",
+		Vendor: "bitmain", Model: "Antminer S21", FirmwareFamily: "vnish", FirmwareString: "Vnish 1.3.6",
+		HashrateHS: 200e12, MinerState: "auto-tuning", ReportedDevFeePct: &rep, CapturedAt: now,
+	})
+	for i := 0; i < 60; i++ {
+		at := base.Add(time.Duration(i*20) * time.Second)
+		agg.Emit(telemetry.TelemetryEvent{At: at, Kind: telemetry.KindShareAck, Worker: "S2101", Accepted: true, Work: big.NewInt(1e12)})
+	}
+	now = base.Add(20 * time.Minute)
+	w := agg.Snapshot().Workers[0]
+	if w.ReportedDevFeePct == nil || *w.ReportedDevFeePct != 1.77 {
+		t.Fatalf("expected reported_devfee_pct 1.77, got %v", w.ReportedDevFeePct)
+	}
+	if w.ObservedDevFeePct != nil || w.ObservedDevFeeSec != 0 {
+		t.Fatalf("expected no observed devfee during auto-tuning, got pct=%v sec=%d", w.ObservedDevFeePct, w.ObservedDevFeeSec)
+	}
+
+	// 2. Switch to steady-state "mining": 49 shares over 15m -> still warming up.
+	steadyBase := now
+	agg.RecordASICSnapshot(asicapi.Snapshot{
+		Worker: "S2101", Endpoint: "tcp://10.10.50.143:4028",
+		Vendor: "bitmain", Model: "Antminer S21", FirmwareFamily: "vnish", FirmwareString: "Vnish 1.3.6",
+		HashrateHS: 200e12, MinerState: "mining", ReportedDevFeePct: &rep, CapturedAt: steadyBase,
+	})
+	// Total target steady work over 900s at 200 TH/s * 0.982 (1.80% fee) = 176,760 TH.
+	// Emit 49 shares of 3,535.2 TH each (= 173,224.8 TH), then 50th share of 3,535.2 TH.
+	perShare := new(big.Int).SetInt64(3_535_200_000_000_000)
+	for i := 0; i < 49; i++ {
+		agg.Emit(telemetry.TelemetryEvent{At: steadyBase.Add(time.Duration(i*15) * time.Second), Kind: telemetry.KindShareAck, Worker: "S2101", Accepted: true, Work: perShare})
+	}
+	now = steadyBase.Add(900 * time.Second)
+	if w = agg.Snapshot().Workers[0]; w.ObservedDevFeePct != nil || w.ObservedDevFeeSec != 900 {
+		t.Fatalf("expected observed devfee nil at 49 shares / 900s, got pct=%v sec=%d", w.ObservedDevFeePct, w.ObservedDevFeeSec)
+	}
+
+	// 50th share completes >= 900s & >= 50 shares -> ObservedDevFeePct == 1.80.
+	agg.Emit(telemetry.TelemetryEvent{At: now, Kind: telemetry.KindShareAck, Worker: "S2101", Accepted: true, Work: perShare})
+	w = agg.Snapshot().Workers[0]
+	if w.ObservedDevFeePct == nil || *w.ObservedDevFeePct != 1.8 {
+		t.Fatalf("expected observed_devfee_pct 1.80, got %v", w.ObservedDevFeePct)
+	}
+	if w.ReportedDevFeePct == nil || *w.ReportedDevFeePct != 1.77 {
+		t.Fatalf("expected reported_devfee_pct 1.77 alongside observed, got %v", w.ReportedDevFeePct)
+	}
+
+	// 3. Lucky shares (> 100% of board HR) stay signed (not clamped to 0%).
+	// Add extra 4,140 TH so total steady work = 180,900 TH = 100.5% of 180,000 TH -> -0.50%.
+	agg.Emit(telemetry.TelemetryEvent{At: now, Kind: telemetry.KindShareAck, Worker: "S2101", Accepted: true, Work: big.NewInt(4_140_000_000_000_000)})
+	w = agg.Snapshot().Workers[0]
+	if w.ObservedDevFeePct == nil || *w.ObservedDevFeePct != -0.5 {
+		t.Fatalf("expected signed negative observed_devfee_pct -0.50, got %v", w.ObservedDevFeePct)
+	}
+
+	// 4. In-place firmware change resets ReportedDevFeePct, ObservedDevFeePct, and ObservedDevFeeSec.
+	now = now.Add(60 * time.Second)
+	agg.RecordASICSnapshot(asicapi.Snapshot{
+		Worker: "S2101", Endpoint: "tcp://10.10.50.143:4028",
+		Vendor: "bitmain", Model: "Antminer S21", FirmwareFamily: "bitmain_stock", FirmwareString: "2.0.0",
+		HashrateHS: 200e12, CapturedAt: now,
+	})
+	w = agg.Snapshot().Workers[0]
+	if w.ReportedDevFeePct != nil || w.ObservedDevFeePct != nil || w.ObservedDevFeeSec != 0 {
+		t.Fatalf("expected DevFee fields reset on firmware change, got rep=%v obs=%v sec=%d", w.ReportedDevFeePct, w.ObservedDevFeePct, w.ObservedDevFeeSec)
+	}
+}

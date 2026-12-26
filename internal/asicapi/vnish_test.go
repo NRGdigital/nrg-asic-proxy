@@ -63,6 +63,7 @@ func TestVnishEnrichmentFromLiveFixture(t *testing.T) {
 					"power_consumption": 3515,
 					"power_usage": 3515,
 					"power_efficiency": 21.027437,
+					"devfee_percent": 1.768,
 					"chip_temp": {"min": 52, "max": 71},
 					"cooling": {
 						"fan_duty": 99,
@@ -112,6 +113,9 @@ func TestVnishEnrichmentFromLiveFixture(t *testing.T) {
 	}
 	if math.Abs(snap.HashrateHS-172263.6e9) > 1e6 {
 		t.Fatalf("unexpected hashrate: %.0f", snap.HashrateHS)
+	}
+	if snap.ReportedDevFeePct == nil || *snap.ReportedDevFeePct != 1.77 {
+		t.Fatalf("expected reported_devfee_pct 1.77 from devfee_percent=1.768, got %v", snap.ReportedDevFeePct)
 	}
 }
 

@@ -50,21 +50,23 @@ func TestOpenCoreDashboardMatrixAndWalletOverride(t *testing.T) {
 		UserAgent: "cgminer/4.11.1",
 		RemoteIP:  "192.168.1.51",
 	}})
+	repFee := 1.77
 	agg.RecordASICSnapshot(asicapi.Snapshot{
-		Worker:         "bc1qminer.NanoBlue",
-		Endpoint:       "tcp://192.168.1.51:4028",
-		Vendor:         "canaan",
-		Model:          "Canaan Avalon Nano 3",
-		FirmwareFamily: "avalon_stock",
-		FirmwareString: "nano3-24081201",
-		HashrateHS:     4.1e12,
-		MinerState:     "auto-tuning",
-		EfficiencyJTH:  21.03,
-		VoltageMV:      13746,
-		FreqMHz:        505,
-		FanDutyPct:     99,
-		PresetWatts:    3550,
-		CapturedAt:     now,
+		Worker:            "bc1qminer.NanoBlue",
+		Endpoint:          "tcp://192.168.1.51:4028",
+		Vendor:            "canaan",
+		Model:             "Canaan Avalon Nano 3",
+		FirmwareFamily:    "avalon_stock",
+		FirmwareString:    "nano3-24081201",
+		HashrateHS:        4.1e12,
+		MinerState:        "auto-tuning",
+		EfficiencyJTH:     21.03,
+		VoltageMV:         13746,
+		FreqMHz:           505,
+		FanDutyPct:        99,
+		PresetWatts:       3550,
+		ReportedDevFeePct: &repFee,
+		CapturedAt:        now,
 	})
 	agg.SetWorkerPoolIdentities("bc1qminer.NanoBlue", map[string]string{
 		"NRG Monster BTC": "bc1qoverride.NanoBlue",
@@ -150,6 +152,10 @@ func TestOpenCoreDashboardMatrixAndWalletOverride(t *testing.T) {
 		"BENCHMARK TELEMETRY",
 		"grid-column: 1 / -1",
 		".divergence-dot.tuning",
+		"DevFee (Reported)",
+		"DevFee (Observed)",
+		"Pending (",
+		"Warming up (",
 	} {
 		if !strings.Contains(html, required) {
 			t.Fatalf("dashboard HTML missing %q", required)
@@ -207,6 +213,9 @@ func TestOpenCoreDashboardMatrixAndWalletOverride(t *testing.T) {
 	}
 	if w.MinerState != "auto-tuning" || w.RateIndicator != "tuning" || w.EfficiencyJTH != 21.03 || w.VoltageMV != 13746 || w.FreqMHz != 505 || w.FanDutyPct != 99 || w.PresetWatts != 3550 {
 		t.Fatalf("unexpected Vnish fields in /api/live: %+v", w)
+	}
+	if w.ReportedDevFeePct == nil || *w.ReportedDevFeePct != 1.77 || w.ObservedDevFeePct != nil {
+		t.Fatalf("unexpected DevFee fields in /api/live: rep=%v obs=%v", w.ReportedDevFeePct, w.ObservedDevFeePct)
 	}
 }
 

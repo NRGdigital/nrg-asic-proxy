@@ -35,12 +35,13 @@ type vnishSummaryResp struct {
 		MinerStatus struct {
 			MinerState string `json:"miner_state"`
 		} `json:"miner_status"`
-		MinerType        string  `json:"miner_type"`
-		HRRealtime       float64 `json:"hr_realtime"`       // GH/s
-		InstantHashrate  float64 `json:"instant_hashrate"`  // TH/s
-		PowerConsumption float64 `json:"power_consumption"` // W
-		PowerUsage       float64 `json:"power_usage"`       // W fallback
-		PowerEfficiency  float64 `json:"power_efficiency"`  // J/TH
+		MinerType        string   `json:"miner_type"`
+		HRRealtime       float64  `json:"hr_realtime"`       // GH/s
+		InstantHashrate  float64  `json:"instant_hashrate"`  // TH/s
+		PowerConsumption float64  `json:"power_consumption"` // W
+		PowerUsage       float64  `json:"power_usage"`       // W fallback
+		PowerEfficiency  float64  `json:"power_efficiency"`  // J/TH
+		DevFeePercent    *float64 `json:"devfee_percent"`    // self-reported %
 		ChipTemp         struct {
 			Max float64 `json:"max"`
 		} `json:"chip_temp"`
@@ -235,6 +236,10 @@ func (p *Poller) enrichVnish(ctx context.Context, host string, snap *Snapshot) b
 		}
 		if m.PowerEfficiency > 0 {
 			snap.EfficiencyJTH = m.PowerEfficiency
+		}
+		if m.DevFeePercent != nil && *m.DevFeePercent >= 0 && *m.DevFeePercent <= 100 {
+			v := math.Round(*m.DevFeePercent*100) / 100
+			snap.ReportedDevFeePct = &v
 		}
 		if m.ChipTemp.Max > 0 {
 			snap.TempMaxC = m.ChipTemp.Max

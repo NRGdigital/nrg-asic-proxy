@@ -19,27 +19,28 @@ import (
 
 // Snapshot is one normalized LAN telemetry reading from an ASIC miner.
 type Snapshot struct {
-	Worker         string        `json:"worker"`
-	Endpoint       string        `json:"endpoint"`
-	Vendor         string        `json:"vendor"`
-	Model          string        `json:"model"`
-	FirmwareFamily string        `json:"firmware_family"`
-	FirmwareString string        `json:"firmware_string"`
-	HashrateHS     float64       `json:"hashrate_hs"`
-	PowerWatts     float64       `json:"power_watts"`
-	TempMaxC       float64       `json:"temp_max_c"`
-	FanRPM         int           `json:"fan_rpm"`
-	Accepted       int64         `json:"accepted"`
-	Rejected       int64         `json:"rejected"`
-	PoolURLs       []string      `json:"pool_urls,omitempty"`
-	MinerState     string        `json:"miner_state,omitempty"`
-	EfficiencyJTH  float64       `json:"efficiency_j_th,omitempty"`
-	VoltageMV      int           `json:"voltage_mv,omitempty"`
-	FreqMHz        float64       `json:"freq_mhz,omitempty"`
-	FanDutyPct     int           `json:"fan_duty_pct,omitempty"`
-	PresetWatts    int           `json:"preset_watts,omitempty"`
-	RTT            time.Duration `json:"rtt_ns"`
-	CapturedAt     time.Time     `json:"captured_at"`
+	Worker            string        `json:"worker"`
+	Endpoint          string        `json:"endpoint"`
+	Vendor            string        `json:"vendor"`
+	Model             string        `json:"model"`
+	FirmwareFamily    string        `json:"firmware_family"`
+	FirmwareString    string        `json:"firmware_string"`
+	HashrateHS        float64       `json:"hashrate_hs"`
+	PowerWatts        float64       `json:"power_watts"`
+	TempMaxC          float64       `json:"temp_max_c"`
+	FanRPM            int           `json:"fan_rpm"`
+	Accepted          int64         `json:"accepted"`
+	Rejected          int64         `json:"rejected"`
+	PoolURLs          []string      `json:"pool_urls,omitempty"`
+	MinerState        string        `json:"miner_state,omitempty"`
+	EfficiencyJTH     float64       `json:"efficiency_j_th,omitempty"`
+	VoltageMV         int           `json:"voltage_mv,omitempty"`
+	FreqMHz           float64       `json:"freq_mhz,omitempty"`
+	FanDutyPct        int           `json:"fan_duty_pct,omitempty"`
+	PresetWatts       int           `json:"preset_watts,omitempty"`
+	ReportedDevFeePct *float64      `json:"reported_devfee_pct,omitempty"`
+	RTT               time.Duration `json:"rtt_ns"`
+	CapturedAt        time.Time     `json:"captured_at"`
 }
 
 // Poller polls CGMiner-compatible TCP :4028 APIs (plus unauthenticated read-only

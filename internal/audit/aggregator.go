@@ -24,6 +24,8 @@ const (
 	minRateWindowSec        = 30.0
 	indicatorWarmupSec      = 60
 	indicatorWarmupAccepted = 5
+	devFeeSteadyMinSec      = 900
+	devFeeSteadyMinAccepted = 50
 )
 
 type shareSample struct {
@@ -33,52 +35,60 @@ type shareSample struct {
 
 // WorkerStats holds live per-worker telemetry for the Web UI, MCP, and receipts.
 type WorkerStats struct {
-	Worker           string            `json:"worker"`
-	UptimeSec        int64             `json:"uptime_sec"`
-	UpstreamIdentity string            `json:"upstream_identity,omitempty"`
-	UpstreamWorker   string            `json:"upstream_worker,omitempty"`
-	PoolIdentities   map[string]string `json:"pool_identities,omitempty"`
-	WalletOverride   bool              `json:"wallet_override,omitempty"`
-	RemoteIP         string            `json:"remote_ip,omitempty"`
-	UserAgent        string            `json:"user_agent,omitempty"`
-	ASICModel        string            `json:"asic_model"`
-	Firmware         string            `json:"firmware"`
-	FirmwareString   string            `json:"firmware_string,omitempty"`
-	DetectSource     string            `json:"detect_source,omitempty"`
-	ProbeStatus      string            `json:"probe_status,omitempty"`
-	Coin             string            `json:"coin"`
-	SubmittedLAN     int64             `json:"submitted_lan"`
-	Accepted         int64             `json:"accepted"`
-	Rejected         int64             `json:"rejected"`
-	RejectPct        float64           `json:"reject_pct"`
-	LastRejectReason string            `json:"last_reject_reason,omitempty"`
-	DroppedStale     int64             `json:"dropped_stale"`
-	DroppedDup       int64             `json:"dropped_dup"`
-	ProxyHashrateHS  float64           `json:"proxy_hashrate_hs"`
-	ProxyHashrate30m float64           `json:"proxy_hashrate_30m_hs,omitempty"`
-	ASICReportedHS   float64           `json:"asic_reported_hs,omitempty"`
-	RateDeltaPct     *float64          `json:"rate_delta_pct,omitempty"`
-	RateIndicator    string            `json:"rate_indicator"`
-	RateIndicatorTip string            `json:"rate_indicator_tip,omitempty"`
-	PowerWatts       float64           `json:"power_watts,omitempty"`
-	TempMaxC         float64           `json:"temp_max_c,omitempty"`
-	FanRPM           int               `json:"fan_rpm,omitempty"`
-	MinerState       string            `json:"miner_state,omitempty"`
-	EfficiencyJTH    float64           `json:"efficiency_j_th,omitempty"`
-	VoltageMV        int               `json:"voltage_mv,omitempty"`
-	FreqMHz          float64           `json:"freq_mhz,omitempty"`
-	FanDutyPct       int               `json:"fan_duty_pct,omitempty"`
-	PresetWatts      int               `json:"preset_watts,omitempty"`
-	LastShareAgeSec  *int64            `json:"last_share_age_sec,omitempty"`
-	LastSeen         time.Time         `json:"last_seen"`
-	firstSeen        time.Time
-	acceptedWork     *big.Int
-	recentWork       []shareSample
-	longWork         []shareSample
-	lastShareAt      time.Time
-	connected        bool
-	vendor           string
-	rateKey          string
+	Worker            string            `json:"worker"`
+	UptimeSec         int64             `json:"uptime_sec"`
+	UpstreamIdentity  string            `json:"upstream_identity,omitempty"`
+	UpstreamWorker    string            `json:"upstream_worker,omitempty"`
+	PoolIdentities    map[string]string `json:"pool_identities,omitempty"`
+	WalletOverride    bool              `json:"wallet_override,omitempty"`
+	RemoteIP          string            `json:"remote_ip,omitempty"`
+	UserAgent         string            `json:"user_agent,omitempty"`
+	ASICModel         string            `json:"asic_model"`
+	Firmware          string            `json:"firmware"`
+	FirmwareString    string            `json:"firmware_string,omitempty"`
+	DetectSource      string            `json:"detect_source,omitempty"`
+	ProbeStatus       string            `json:"probe_status,omitempty"`
+	Coin              string            `json:"coin"`
+	SubmittedLAN      int64             `json:"submitted_lan"`
+	Accepted          int64             `json:"accepted"`
+	Rejected          int64             `json:"rejected"`
+	RejectPct         float64           `json:"reject_pct"`
+	LastRejectReason  string            `json:"last_reject_reason,omitempty"`
+	DroppedStale      int64             `json:"dropped_stale"`
+	DroppedDup        int64             `json:"dropped_dup"`
+	ProxyHashrateHS   float64           `json:"proxy_hashrate_hs"`
+	ProxyHashrate30m  float64           `json:"proxy_hashrate_30m_hs,omitempty"`
+	ASICReportedHS    float64           `json:"asic_reported_hs,omitempty"`
+	RateDeltaPct      *float64          `json:"rate_delta_pct,omitempty"`
+	RateIndicator     string            `json:"rate_indicator"`
+	RateIndicatorTip  string            `json:"rate_indicator_tip,omitempty"`
+	PowerWatts        float64           `json:"power_watts,omitempty"`
+	TempMaxC          float64           `json:"temp_max_c,omitempty"`
+	FanRPM            int               `json:"fan_rpm,omitempty"`
+	MinerState        string            `json:"miner_state,omitempty"`
+	EfficiencyJTH     float64           `json:"efficiency_j_th,omitempty"`
+	VoltageMV         int               `json:"voltage_mv,omitempty"`
+	FreqMHz           float64           `json:"freq_mhz,omitempty"`
+	FanDutyPct        int               `json:"fan_duty_pct,omitempty"`
+	PresetWatts       int               `json:"preset_watts,omitempty"`
+	ReportedDevFeePct *float64          `json:"reported_devfee_pct,omitempty"`
+	ObservedDevFeePct *float64          `json:"observed_devfee_pct,omitempty"`
+	ObservedDevFeeSec int64             `json:"observed_devfee_sec,omitempty"`
+	LastShareAgeSec   *int64            `json:"last_share_age_sec,omitempty"`
+	LastSeen          time.Time         `json:"last_seen"`
+	firstSeen         time.Time
+	acceptedWork      *big.Int
+	recentWork        []shareSample
+	longWork          []shareSample
+	lastShareAt       time.Time
+	steadyStart       time.Time
+	steadyWork        *big.Int
+	steadyAccepted    int64
+	steadyASICSum     float64
+	steadyASICSamples int64
+	connected         bool
+	vendor            string
+	rateKey           string
 }
 
 // RouteUpstreamSummary exposes active pool split weights on GET /api/live.
@@ -470,6 +480,16 @@ func (a *Aggregator) Emit(ev telemetry.TelemetryEvent) {
 					ws.acceptedWork.Add(ws.acceptedWork, wCopy)
 					ws.recentWork = appendShareSampleWindow(ws.recentWork, at, wCopy, rollingRateWindow)
 					ws.longWork = appendShareSampleWindow(ws.longWork, at, wCopy, longRateWindow)
+					if isSteadyMiningState(ws.MinerState) {
+						if ws.steadyStart.IsZero() {
+							ws.steadyStart = at
+						}
+						if ws.steadyWork == nil {
+							ws.steadyWork = big.NewInt(0)
+						}
+						ws.steadyWork.Add(ws.steadyWork, wCopy)
+						ws.steadyAccepted++
+					}
 				}
 			}
 			if ws != nil {
@@ -674,6 +694,19 @@ func (a *Aggregator) RecordASICSnapshot(snap asicapi.Snapshot) {
 		if snap.PresetWatts > 0 {
 			ws.PresetWatts = snap.PresetWatts
 		}
+		if snap.ReportedDevFeePct != nil {
+			v := round2(*snap.ReportedDevFeePct)
+			ws.ReportedDevFeePct = &v
+		}
+		if !isSteadyMiningState(ws.MinerState) {
+			resetSteadyDevFeeLocked(ws)
+		} else if snap.HashrateHS > 0 {
+			if ws.steadyStart.IsZero() {
+				ws.steadyStart = at
+			}
+			ws.steadyASICSum += snap.HashrateHS
+			ws.steadyASICSamples++
+		}
 	}
 	a.mu.Unlock()
 	if fwChangedCB != nil {
@@ -704,6 +737,24 @@ func (a *Aggregator) Snapshot() LiveSnapshot {
 	workers := make([]WorkerStats, 0, len(a.workers))
 	for _, w := range a.workers {
 		cp := *w
+		if w.ReportedDevFeePct != nil {
+			v := *w.ReportedDevFeePct
+			cp.ReportedDevFeePct = &v
+		}
+		cp.ObservedDevFeePct = nil
+		cp.ObservedDevFeeSec = 0
+		if isSteadyMiningState(w.MinerState) && !w.steadyStart.IsZero() {
+			steadySec := max(0, int64(now.Sub(w.steadyStart).Seconds()))
+			cp.ObservedDevFeeSec = steadySec
+			if steadySec >= devFeeSteadyMinSec && w.steadyAccepted >= devFeeSteadyMinAccepted && w.steadyASICSamples > 0 && w.steadyWork != nil && w.steadyWork.Sign() > 0 {
+				steadyProxyHS := workPerSecond(w.steadyWork, float64(steadySec))
+				steadyASICHS := w.steadyASICSum / float64(w.steadyASICSamples)
+				if steadyASICHS > 0 {
+					obs := round2((1.0 - steadyProxyHS/steadyASICHS) * 100.0)
+					cp.ObservedDevFeePct = &obs
+				}
+			}
+		}
 		if cp.UpstreamWorker == "" {
 			cp.UpstreamWorker = cp.UpstreamIdentity
 		}
@@ -994,6 +1045,7 @@ func (a *Aggregator) ensureWorkerLocked(worker, model, fw string, at time.Time) 
 			LastSeen:     at,
 			firstSeen:    at,
 			acceptedWork: big.NewInt(0),
+			steadyWork:   big.NewInt(0),
 		}
 		a.workers[key] = ws
 	} else {
@@ -1012,6 +1064,21 @@ func (a *Aggregator) ensureWorkerLocked(worker, model, fw string, at time.Time) 
 		}
 	}
 	return ws
+}
+
+func isSteadyMiningState(state string) bool {
+	s := strings.TrimSpace(state)
+	return s == "" || strings.EqualFold(s, "mining")
+}
+
+func resetSteadyDevFeeLocked(ws *WorkerStats) {
+	ws.steadyStart = time.Time{}
+	ws.steadyWork = big.NewInt(0)
+	ws.steadyAccepted = 0
+	ws.steadyASICSum = 0
+	ws.steadyASICSamples = 0
+	ws.ObservedDevFeePct = nil
+	ws.ObservedDevFeeSec = 0
 }
 
 func isConfirmedFirmware(s string) bool {
@@ -1085,6 +1152,8 @@ func (a *Aggregator) resetWorkerForFirmwareChangeLocked(ws *WorkerStats, endpoin
 	ws.FreqMHz = 0
 	ws.FanDutyPct = 0
 	ws.PresetWatts = 0
+	ws.ReportedDevFeePct = nil
+	resetSteadyDevFeeLocked(ws)
 	ws.FirmwareString = ""
 	ws.LastShareAgeSec = nil
 	ws.firstSeen = at

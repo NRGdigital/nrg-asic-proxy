@@ -1262,10 +1262,19 @@ function renderWorkers(rs) {
     if (w.efficiency_j_th > 0) vnishNote += '\nEfficiency: ' + Number(w.efficiency_j_th).toFixed(2) + ' J/TH';
     if (w.voltage_mv > 0 || w.freq_mhz > 0) vnishNote += '\nBoard: ' + (w.voltage_mv > 0 ? w.voltage_mv + ' mV' : '—') + ' · ' + (w.freq_mhz > 0 ? Math.round(w.freq_mhz) + ' MHz' : '—');
     if (w.fan_duty_pct > 0) vnishNote += '\nFan Duty: ' + w.fan_duty_pct + '%';
-    const modelTip = 'Miner IP: ' + (w.remote_ip || '—') + '\nUser-Agent: ' + (w.user_agent || '—') + '\n:4028 Probe: ' + (w.probe_status || 'pending') + '\nFW Build: ' + (w.firmware_string || '—') + '\nSource: ' + (w.detect_source || 'unknown') + vnishNote + matrixNote;
+    let devFeeLines = '';
+    if (w.reported_devfee_pct != null) devFeeLines += '\nDevFee (Reported): ' + Number(w.reported_devfee_pct).toFixed(2) + '%';
+    if (w.observed_devfee_pct != null) {
+      devFeeLines += '\nDevFee (Observed): ' + Number(w.observed_devfee_pct).toFixed(2) + '% (' + Math.floor((w.observed_devfee_sec||0)/60) + 'm steady)';
+    } else if (w.miner_state === 'auto-tuning' || w.miner_state === 'initializing') {
+      devFeeLines += '\nDevFee (Observed): Pending (' + w.miner_state + ')';
+    } else if (w.reported_devfee_pct != null || (w.observed_devfee_sec > 0 && w.asic_reported_hs > 0)) {
+      devFeeLines += '\nDevFee (Observed): Warming up (' + Math.min(15, Math.floor((w.observed_devfee_sec||0)/60)) + 'm/15m)';
+    }
+    const modelTip = 'Miner IP: ' + (w.remote_ip || '—') + '\nUser-Agent: ' + (w.user_agent || '—') + '\n:4028 Probe: ' + (w.probe_status || 'pending') + '\nFW Build: ' + (w.firmware_string || '—') + '\nSource: ' + (w.detect_source || 'unknown') + vnishNote + devFeeLines + matrixNote;
     const rejPct = (w.reject_pct || 0).toFixed(2) + '%';
     const deltaStr = w.rate_delta_pct != null ? ((w.rate_delta_pct >= 0 ? '+' : '') + w.rate_delta_pct.toFixed(1) + '%') : '—';
-    const accTip = 'Accepted: ' + (w.accepted||0) + '\nRejected: ' + (w.rejected||0) + ' (' + rejPct + ')' + (w.last_reject_reason ? '\nLast Reject: ' + w.last_reject_reason : '') + '\nStale Drops: ' + (w.dropped_stale||0) + '\nDup Drops: ' + (w.dropped_dup||0) + '\nLast Share: ' + fmtAge(w.last_share_age_sec) + (w.asic_reported_hs > 0 ? '\nRate Delta: ' + deltaStr : '');
+    const accTip = 'Accepted: ' + (w.accepted||0) + '\nRejected: ' + (w.rejected||0) + ' (' + rejPct + ')' + (w.last_reject_reason ? '\nLast Reject: ' + w.last_reject_reason : '') + '\nStale Drops: ' + (w.dropped_stale||0) + '\nDup Drops: ' + (w.dropped_dup||0) + '\nLast Share: ' + fmtAge(w.last_share_age_sec) + (w.asic_reported_hs > 0 ? '\nRate Delta: ' + deltaStr : '') + devFeeLines;
 
     const upWorker = w.upstream_worker || w.upstream_identity || '';
     const poolMap = w.pool_identities || {};
