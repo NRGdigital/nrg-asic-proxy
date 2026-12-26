@@ -50,6 +50,7 @@ type Poller struct {
 	httpMu       sync.Mutex
 	httpClient   *http.Client
 	vnishCache   map[string]vnishCacheEntry
+	lastVerSig   map[string]string
 	vnishBaseURL func(host string) string // test hook; nil uses "http://" + host
 	nowFn        func() time.Time         // test hook; nil uses time.Now
 }
@@ -153,6 +154,7 @@ func (p *Poller) Poll(ctx context.Context, worker, endpoint string) (Snapshot, e
 	if poolsRaw, err := p.call(ctx, addr, "pools", ""); err == nil {
 		parsePools(poolsRaw, &snap)
 	}
+	p.invalidateIfVersionChanged(host, strings.TrimSpace(string(verRaw)))
 	if snap.Vendor == "bitmain" || snap.Vendor == "unknown" {
 		p.enrichVnish(ctx, host, &snap)
 	}

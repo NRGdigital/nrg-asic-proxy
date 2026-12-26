@@ -199,3 +199,104 @@ func TestVnishSkippedForAvalon(t *testing.T) {
 		t.Fatalf("expected Avalon to trigger 0 HTTP requests, got vendor=%q hits=%d", snap.Vendor, hits.Load())
 	}
 }
+
+func TestVnishCacheClearedOnReflashOrInvalidate(t *testing.T) {
+	var isVnish atomic.Bool
+	var verResp atomic.Value
+	verResp.Store(`{"STATUS":[{"STATUS":"S"}],"VERSION":[{"BMMiner":"2.0.0","API":"3.1","Type":"Antminer S21"}],"id":1}`)
+
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !isVnish.Load() {
+			http.NotFound(w, r)
+			return
+		}
+		switch r.URL.Path {
+		case "/api/v1/status":
+			_, _ = w.Write([]byte(`{"miner_state":"mining","miner_state_time":120}`))
+		case "/api/v1/summary":
+			_, _ = w.Write([]byte(`{"miner":{"miner_type":"Antminer S21 (Vnish 1.3.6)","hr_realtime":200000.0}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer ts.Close()
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(conn net.Conn) {
+				defer conn.Close()
+				buf := make([]byte, 4096)
+				n, err := conn.Read(buf)
+				if err != nil || n == 0 {
+					return
+				}
+				var req struct {
+					Command string `json:"command"`
+				}
+				_ = json.Unmarshal(buf[:n], &req)
+				resp := `{"STATUS":[{"STATUS":"E","Msg":"unknown"}],"id":1}`
+				switch req.Command {
+				case "version":
+					resp = verResp.Load().(string)
+				case "summary":
+					resp = `{"STATUS":[{"STATUS":"S"}],"SUMMARY":[{"Elapsed":3600,"GHS 5s":200000.0,"Accepted":100,"Rejected":0}],"id":1}`
+				}
+				_, _ = conn.Write(append([]byte(resp), 0))
+			}(c)
+		}
+	}()
+	ep := "tcp://" + ln.Addr().String()
+
+	p := NewPoller(2 * time.Second)
+	p.vnishBaseURL = func(string) string { return ts.URL }
+
+	// 1. Initial stock poll caches negative Vnish result.
+	snap1, err := p.Poll(context.Background(), "S2101", ep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snap1.FirmwareFamily != "bitmain_stock" {
+		t.Fatalf("expected bitmain_stock initially, got %+v", snap1)
+	}
+
+	// 2. Reflash to Vnish + explicit InvalidateHost clears negative cache immediately.
+	isVnish.Store(true)
+	p.InvalidateHost("127.0.0.1")
+	snap2, err := p.Poll(context.Background(), "S2101", ep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snap2.FirmwareFamily != "vnish" || snap2.FirmwareString != "Vnish 1.3.6" {
+		t.Fatalf("expected immediate vnish detection after InvalidateHost, got %+v", snap2)
+	}
+
+	// 3. Reflash back to stock (404) immediately reports bitmain_stock with empty MinerState.
+	isVnish.Store(false)
+	snap3, err := p.Poll(context.Background(), "S2101", ep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snap3.FirmwareFamily != "bitmain_stock" || snap3.MinerState != "" {
+		t.Fatalf("expected immediate revert to bitmain_stock, got %+v", snap3)
+	}
+
+	// 4. Changing :4028 version string auto-invalidates the negative cache without InvalidateHost.
+	isVnish.Store(true)
+	verResp.Store(`{"STATUS":[{"STATUS":"S"}],"VERSION":[{"BMMiner":"2.1.0","API":"3.1","Type":"Antminer S21"}],"id":1}`)
+	snap4, err := p.Poll(context.Background(), "S2101", ep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snap4.FirmwareFamily != "vnish" || snap4.FirmwareString != "Vnish 1.3.6" {
+		t.Fatalf("expected version change to auto-clear negative cache, got %+v", snap4)
+	}
+}

@@ -221,6 +221,7 @@ type Aggregator struct {
 	minBaselineShare int
 	upstreams        []RouteUpstreamSummary
 	minerOverrides   []RouteOverrideSummary
+	onFirmwareChange func(worker, ip, oldFW, newFW string)
 }
 
 // NewAggregator constructs a thread-safe Aggregator for a route.
@@ -265,6 +266,14 @@ func (a *Aggregator) SetBaseline(minSec, minShares int) {
 	if minShares >= 0 {
 		a.minBaselineShare = minShares
 	}
+}
+
+// SetOnFirmwareChange registers an optional callback invoked when a worker's
+// confirmed firmware family or version string changes in place.
+func (a *Aggregator) SetOnFirmwareChange(fn func(worker, ip, oldFW, newFW string)) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.onFirmwareChange = fn
 }
 
 // SetListenPort records this route's local Stratum listen port so :4028 pool
@@ -588,17 +597,36 @@ func (a *Aggregator) SyncSessions(sessions []transport.DownstreamSession) {
 
 // RecordASICSnapshot merges LAN CGMiner/Avalon/Whatsminer polling results into live state.
 func (a *Aggregator) RecordASICSnapshot(snap asicapi.Snapshot) {
+	var (
+		fwChangedCB  func(worker, ip, oldFW, newFW string)
+		oldFWLabel   string
+		newFWLabel   string
+		notifyWorker string
+		notifyIP     string
+	)
 	a.mu.Lock()
-	defer a.mu.Unlock()
-
 	if snap.RTT > 0 {
 		appendBounded(&a.lanRTTs, float64(snap.RTT.Microseconds())/1000.0)
 	}
+	host := endpointHost(snap.Endpoint)
 	worker := snap.Worker
-	if matched := a.ipToWorker[endpointHost(snap.Endpoint)]; matched != "" {
+	if matched := a.ipToWorker[host]; matched != "" {
 		worker = matched
 	}
-	ws := a.ensureWorkerLocked(worker, snap.Model, snap.FirmwareFamily, snap.CapturedAt)
+	at := snap.CapturedAt
+	if at.IsZero() {
+		at = a.now()
+	}
+	// Pass empty fw so ensureWorkerLocked doesn't overwrite ws.Firmware before we compare.
+	ws := a.ensureWorkerLocked(worker, snap.Model, "", at)
+	if ws != nil && firmwareChanged(ws.Firmware, ws.FirmwareString, snap.FirmwareFamily, snap.FirmwareString) {
+		oldFWLabel = nonEmpty(ws.Firmware, ws.FirmwareString)
+		newFWLabel = nonEmpty(snap.FirmwareFamily, snap.FirmwareString)
+		notifyWorker = ws.Worker
+		notifyIP = nonEmpty(ws.RemoteIP, host)
+		fwChangedCB = a.onFirmwareChange
+		a.resetWorkerForFirmwareChangeLocked(ws, snap.Endpoint, at)
+	}
 	a.recordRateLocked(ws, snap.Endpoint, snap.HashrateHS)
 	if ws != nil {
 		ws.ProbeStatus = "ok"
@@ -610,11 +638,12 @@ func (a *Aggregator) RecordASICSnapshot(snap asicapi.Snapshot) {
 			ws.ASICModel = snap.Model
 			ws.DetectSource = "asic_api"
 		}
-		if snap.FirmwareFamily != "" && snap.FirmwareFamily != "unknown" {
+		if isConfirmedFirmware(snap.FirmwareFamily) {
 			ws.Firmware = snap.FirmwareFamily
+			ws.DetectSource = "asic_api"
 		}
-		if snap.FirmwareString != "" {
-			ws.FirmwareString = snap.FirmwareString
+		if strings.TrimSpace(snap.FirmwareString) != "" {
+			ws.FirmwareString = strings.TrimSpace(snap.FirmwareString)
 		}
 		// A zero reading ends the comparison until the ASIC reports a rate again.
 		ws.ASICReportedHS = max(0, snap.HashrateHS)
@@ -645,6 +674,10 @@ func (a *Aggregator) RecordASICSnapshot(snap asicapi.Snapshot) {
 		if snap.PresetWatts > 0 {
 			ws.PresetWatts = snap.PresetWatts
 		}
+	}
+	a.mu.Unlock()
+	if fwChangedCB != nil {
+		fwChangedCB(notifyWorker, notifyIP, oldFWLabel, newFWLabel)
 	}
 }
 
@@ -971,11 +1004,108 @@ func (a *Aggregator) ensureWorkerLocked(worker, model, fw string, at time.Time) 
 		if model != "" && model != "unknown" && ws.DetectSource != "asic_api" {
 			ws.ASICModel = model
 		}
-		if fw != "" && fw != "unknown" && ws.DetectSource != "asic_api" {
+		if isConfirmedFirmware(fw) && ws.DetectSource != "asic_api" {
+			if isConfirmedFirmware(ws.Firmware) && !strings.EqualFold(strings.TrimSpace(ws.Firmware), strings.TrimSpace(fw)) {
+				a.resetWorkerForFirmwareChangeLocked(ws, "", at)
+			}
 			ws.Firmware = fw
 		}
 	}
 	return ws
+}
+
+func isConfirmedFirmware(s string) bool {
+	v := strings.TrimSpace(s)
+	return v != "" && !strings.EqualFold(v, "unknown")
+}
+
+func firmwareChanged(oldFamily, oldString, newFamily, newString string) bool {
+	if isConfirmedFirmware(oldFamily) && isConfirmedFirmware(newFamily) && !strings.EqualFold(strings.TrimSpace(oldFamily), strings.TrimSpace(newFamily)) {
+		return true
+	}
+	if isConfirmedFirmware(oldString) && isConfirmedFirmware(newString) && !strings.EqualFold(strings.TrimSpace(oldString), strings.TrimSpace(newString)) {
+		return true
+	}
+	return false
+}
+
+func (a *Aggregator) resetWorkerForFirmwareChangeLocked(ws *WorkerStats, endpoint string, at time.Time) {
+	if at.IsZero() {
+		at = a.now()
+	}
+	// Subtract old worker counters from route totals so old firmware shares are never blended.
+	a.submittedLAN = max(0, a.submittedLAN-ws.SubmittedLAN)
+	a.accepted = max(0, a.accepted-ws.Accepted)
+	a.rejected = max(0, a.rejected-ws.Rejected)
+	a.droppedStale = max(0, a.droppedStale-ws.DroppedStale)
+	a.droppedDup = max(0, a.droppedDup-ws.DroppedDup)
+	if ws.acceptedWork != nil && ws.acceptedWork.Sign() > 0 {
+		a.acceptedWork.Sub(a.acceptedWork, ws.acceptedWork)
+		if a.acceptedWork.Sign() < 0 {
+			a.acceptedWork.SetInt64(0)
+		}
+	}
+
+	// Remove old benchmark device-rate bucket(s) for this worker.
+	seen := make(map[string]struct{}, 2)
+	for _, rawKey := range []string{ws.rateKey, strings.TrimPrefix(strings.TrimSpace(endpoint), "tcp://")} {
+		if rawKey == "" {
+			continue
+		}
+		if _, dup := seen[rawKey]; dup {
+			continue
+		}
+		seen[rawKey] = struct{}{}
+		if dr, ok := a.deviceRates[rawKey]; ok {
+			a.asicSamples = max(0, a.asicSamples-dr.samples)
+			delete(a.deviceRates, rawKey)
+		}
+	}
+
+	// Reset worker stats and firmware-specific telemetry; keep identity/connection fields.
+	ws.SubmittedLAN = 0
+	ws.Accepted = 0
+	ws.Rejected = 0
+	ws.RejectPct = 0
+	ws.LastRejectReason = ""
+	ws.DroppedStale = 0
+	ws.DroppedDup = 0
+	ws.ProxyHashrateHS = 0
+	ws.ProxyHashrate30m = 0
+	ws.ASICReportedHS = 0
+	ws.RateDeltaPct = nil
+	ws.RateIndicator = "none"
+	ws.RateIndicatorTip = ""
+	ws.PowerWatts = 0
+	ws.TempMaxC = 0
+	ws.FanRPM = 0
+	ws.MinerState = ""
+	ws.EfficiencyJTH = 0
+	ws.VoltageMV = 0
+	ws.FreqMHz = 0
+	ws.FanDutyPct = 0
+	ws.PresetWatts = 0
+	ws.FirmwareString = ""
+	ws.LastShareAgeSec = nil
+	ws.firstSeen = at
+	ws.LastSeen = at
+	ws.lastShareAt = time.Time{}
+	ws.acceptedWork = big.NewInt(0)
+	ws.recentWork = nil
+	ws.longWork = nil
+
+	// Rebuild route-level rolling work slice from remaining workers.
+	rebuilt := make([]shareSample, 0)
+	for _, other := range a.workers {
+		rebuilt = append(rebuilt, other.recentWork...)
+	}
+	sort.Slice(rebuilt, func(i, j int) bool { return rebuilt[i].at.Before(rebuilt[j].at) })
+	a.recentWork = rebuilt
+
+	if len(a.workers) == 1 {
+		a.startedAt = at
+		a.asicReportedLast = 0
+	}
 }
 
 func appendShareSampleWindow(samples []shareSample, at time.Time, work *big.Int, window time.Duration) []shareSample {

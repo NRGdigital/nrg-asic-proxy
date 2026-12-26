@@ -94,6 +94,46 @@ func (p *Poller) vnishBase(host string) string {
 	return "http://" + host
 }
 
+func normalizeVnishHost(raw string) string {
+	addr := strings.TrimPrefix(strings.TrimSpace(raw), "tcp://")
+	if addr == "" {
+		return ""
+	}
+	if h, _, err := net.SplitHostPort(addr); err == nil {
+		return strings.Trim(h, "[]")
+	}
+	return strings.Trim(addr, "[]")
+}
+
+// InvalidateHost clears any cached Vnish probe state and version signature for host
+// so the next poll immediately re-probes the miner's firmware over HTTP.
+func (p *Poller) InvalidateHost(host string) {
+	h := normalizeVnishHost(host)
+	if h == "" {
+		return
+	}
+	p.httpMu.Lock()
+	defer p.httpMu.Unlock()
+	delete(p.vnishCache, h)
+	delete(p.lastVerSig, h)
+}
+
+func (p *Poller) invalidateIfVersionChanged(host, sig string) {
+	h := normalizeVnishHost(host)
+	if h == "" || sig == "" {
+		return
+	}
+	p.httpMu.Lock()
+	defer p.httpMu.Unlock()
+	if p.lastVerSig == nil {
+		p.lastVerSig = make(map[string]string)
+	}
+	if prev, ok := p.lastVerSig[h]; ok && prev != "" && prev != sig {
+		delete(p.vnishCache, h)
+	}
+	p.lastVerSig[h] = sig
+}
+
 func (p *Poller) isKnownVnish(host string) bool {
 	if host == "" {
 		return false

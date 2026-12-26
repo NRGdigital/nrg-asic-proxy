@@ -32,12 +32,14 @@ import (
 )
 
 type routeRuntime struct {
-	route    config.RouteConfig
-	agg      *audit.Aggregator
-	rt       *router.Router
-	btcSrv   *sv1.Server
-	zecSrv   *zec.Server
-	listener net.Listener
+	route         config.RouteConfig
+	agg           *audit.Aggregator
+	rt            *router.Router
+	btcSrv        *sv1.Server
+	zecSrv        *zec.Server
+	listener      net.Listener
+	hookMu        sync.RWMutex
+	onIPReconnect func(string)
 }
 
 type routeManager struct {
@@ -216,10 +218,22 @@ func (rm *routeManager) startLocked(routes []config.RouteConfig, asicAPIs map[st
 		}
 	}
 	rm.genWG.Add(1)
+	manualPoller := asicapi.NewPoller(3 * time.Second)
+	autoPoller := asicapi.NewPoller(1500 * time.Millisecond)
+	invalidateIP := func(ip string) {
+		manualPoller.InvalidateHost(ip)
+		autoPoller.InvalidateHost(ip)
+	}
+	for _, it := range rm.items {
+		it.hookMu.Lock()
+		it.onIPReconnect = invalidateIP
+		it.hookMu.Unlock()
+		it.agg.SetOnFirmwareChange(func(_, ip, _, _ string) {
+			invalidateIP(ip)
+		})
+	}
 	go func() {
 		defer rm.genWG.Done()
-		manualPoller := asicapi.NewPoller(3 * time.Second)
-		autoPoller := asicapi.NewPoller(1500 * time.Millisecond)
 		type probeCacheEntry struct {
 			lastAttempt time.Time
 			probing     bool
@@ -1026,6 +1040,12 @@ func startBTCRoute(ctx context.Context, cfg *config.Config, route config.RouteCo
 		MaxNTimeDrift: cfg.MaxNTimeDrift, OutageBufferShares: cfg.OutageBufferShares,
 		Telemetry: agg,
 		OnConnect: func(sess transport.DownstreamSession) {
+			it.hookMu.RLock()
+			cb := it.onIPReconnect
+			it.hookMu.RUnlock()
+			if cb != nil {
+				cb(sess.RemoteIP)
+			}
 			if !perASIC {
 				return
 			}

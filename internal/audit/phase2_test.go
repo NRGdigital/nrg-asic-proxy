@@ -304,3 +304,112 @@ func TestRateIndicatorSuppressedDuringAutoTuning(t *testing.T) {
 		t.Fatalf("expected warn indicator once mining with large deficit, got %q", w.RateIndicator)
 	}
 }
+
+func TestFirmwareChangeResetsWorkerStats(t *testing.T) {
+	now := time.Unix(1766530000, 0).UTC()
+	agg := NewAggregator("btc-sha256d", transport.CoinBTC, "sv1->sv2", "nrg-monster-btc-sv2")
+	agg.SetClock(func() time.Time { return now })
+	agg.SetBaseline(60, 5)
+
+	var cbCalls int
+	var cbWorker, cbIP, cbOld, cbNew string
+	agg.SetOnFirmwareChange(func(worker, ip, oldFW, newFW string) {
+		cbCalls++
+		cbWorker, cbIP, cbOld, cbNew = worker, ip, oldFW, newFW
+	})
+
+	// 1. Establish bitmain_stock baseline with shares, rejects, stales, dups.
+	agg.SyncSessions([]transport.DownstreamSession{{
+		ID: 1, Worker: "S2101", RemoteIP: "10.10.50.143",
+		ASICModel: "Antminer S21", Firmware: "bitmain_stock", UserAgent: "bmminer/2.0.0 Antminer S21",
+	}})
+	agg.RecordASICSnapshot(asicapi.Snapshot{
+		Worker: "S2101", Endpoint: "tcp://10.10.50.143:4028",
+		Vendor: "bitmain", Model: "Antminer S21", FirmwareFamily: "bitmain_stock", FirmwareString: "2.0.0",
+		HashrateHS: 200e12, CapturedAt: now,
+	})
+	for i := 0; i < 10; i++ {
+		agg.Emit(telemetry.TelemetryEvent{At: now.Add(time.Duration(i*10) * time.Second), Kind: telemetry.KindShareAck, Worker: "S2101", Accepted: true, Work: big.NewInt(200e12 * 10)})
+	}
+	for i := 0; i < 2; i++ {
+		agg.Emit(telemetry.TelemetryEvent{At: now.Add(100 * time.Second), Kind: telemetry.KindShareAck, Worker: "S2101", Accepted: false, Reason: "stale-share"})
+	}
+	agg.Emit(telemetry.TelemetryEvent{At: now.Add(105 * time.Second), Kind: telemetry.KindShareDroppedStale, Worker: "S2101"})
+	agg.Emit(telemetry.TelemetryEvent{At: now.Add(110 * time.Second), Kind: telemetry.KindShareDroppedDup, Worker: "S2101"})
+	now = now.Add(120 * time.Second)
+	pre := agg.Snapshot()
+	if pre.Accepted != 10 || pre.Rejected != 2 || pre.DroppedStale != 1 || pre.DroppedDup != 1 || pre.ProxyHashrateHS <= 0 || !pre.BaselineReady {
+		t.Fatalf("unexpected pre-reflash snapshot: %+v", pre)
+	}
+	if pre.Workers[0].Firmware != "bitmain_stock" || pre.Workers[0].FirmwareString != "2.0.0" {
+		t.Fatalf("unexpected pre-reflash firmware: %+v", pre.Workers[0])
+	}
+
+	// 2. Reflash bitmain_stock -> vnish on the same worker/IP.
+	now = now.Add(60 * time.Second)
+	agg.RecordASICSnapshot(asicapi.Snapshot{
+		Worker: "S2101", Endpoint: "tcp://10.10.50.143:4028",
+		Vendor: "bitmain", Model: "Antminer S21", FirmwareFamily: "vnish", FirmwareString: "Vnish 1.3.6",
+		HashrateHS: 185e12, MinerState: "auto-tuning", PresetWatts: 3550, EfficiencyJTH: 21.0,
+		CapturedAt: now,
+	})
+	if cbCalls != 1 || cbWorker != "S2101" || cbIP != "10.10.50.143" || cbOld != "bitmain_stock" || cbNew != "vnish" {
+		t.Fatalf("unexpected onFirmwareChange callback: calls=%d worker=%q ip=%q old=%q new=%q", cbCalls, cbWorker, cbIP, cbOld, cbNew)
+	}
+	snap := agg.Snapshot()
+	if snap.Accepted != 0 || snap.Rejected != 0 || snap.DroppedStale != 0 || snap.DroppedDup != 0 || snap.ProxyHashrateHS != 0 || snap.BaselineReady {
+		t.Fatalf("expected route stats reset on firmware change, got %+v", snap)
+	}
+	w := snap.Workers[0]
+	if w.Firmware != "vnish" || w.FirmwareString != "Vnish 1.3.6" || w.MinerState != "auto-tuning" || w.PresetWatts != 3550 {
+		t.Fatalf("expected immediate vnish override, got %+v", w)
+	}
+	if w.Accepted != 0 || w.Rejected != 0 || w.DroppedStale != 0 || w.DroppedDup != 0 || w.ProxyHashrateHS != 0 || w.UptimeSec != 0 || w.ASICReportedHS != 185e12 {
+		t.Fatalf("expected clean reset with fresh ASIC rate preserved, got %+v", w)
+	}
+
+	// Stratum bmminer/2.0.0 user-agent must NOT flip vnish back to bitmain_stock.
+	agg.SyncSessions([]transport.DownstreamSession{{
+		ID: 2, Worker: "S2101", RemoteIP: "10.10.50.143",
+		ASICModel: "Antminer S21", Firmware: "bitmain_stock", UserAgent: "bmminer/2.0.0 Antminer S21",
+	}})
+	agg.Emit(telemetry.TelemetryEvent{At: now.Add(5 * time.Second), Kind: telemetry.KindShareAck, Worker: "S2101", Accepted: true, Work: big.NewInt(1e12)})
+	agg.Emit(telemetry.TelemetryEvent{At: now.Add(10 * time.Second), Kind: telemetry.KindShareAck, Worker: "S2101", Accepted: true, Work: big.NewInt(1e12)})
+	if w := agg.Snapshot().Workers[0]; w.Firmware != "vnish" || w.Accepted != 2 {
+		t.Fatalf("Stratum UA must not clobber asic_api-confirmed vnish: %+v", w)
+	}
+
+	// 3. Reflash vnish -> bitmain_stock resets again and clears Vnish-only fields.
+	now = now.Add(120 * time.Second)
+	agg.RecordASICSnapshot(asicapi.Snapshot{
+		Worker: "S2101", Endpoint: "tcp://10.10.50.143:4028",
+		Vendor: "bitmain", Model: "Antminer S21", FirmwareFamily: "bitmain_stock", FirmwareString: "2.0.0",
+		HashrateHS: 200e12, CapturedAt: now,
+	})
+	w = agg.Snapshot().Workers[0]
+	if w.Firmware != "bitmain_stock" || w.FirmwareString != "2.0.0" || w.MinerState != "" || w.PresetWatts != 0 || w.EfficiencyJTH != 0 {
+		t.Fatalf("expected clean revert to bitmain_stock with Vnish fields cleared, got %+v", w)
+	}
+	if w.Accepted != 0 || w.ProxyHashrateHS != 0 || w.UptimeSec != 0 || w.ASICReportedHS != 200e12 {
+		t.Fatalf("expected reset stats after vnish->bitmain_stock, got %+v", w)
+	}
+
+	// 4. unknown -> detected must NOT reset prior shares.
+	agg.SyncSessions([]transport.DownstreamSession{{
+		ID: 3, Worker: "nano3", RemoteIP: "10.10.50.144",
+		ASICModel: "unknown", Firmware: "unknown", UserAgent: "cgminer/4.11.1",
+	}})
+	for i := 0; i < 5; i++ {
+		agg.Emit(telemetry.TelemetryEvent{At: now.Add(time.Duration(i) * time.Second), Kind: telemetry.KindShareAck, Worker: "nano3", Accepted: true, Work: big.NewInt(4e12)})
+	}
+	agg.RecordASICSnapshot(asicapi.Snapshot{
+		Worker: "nano3", Endpoint: "tcp://10.10.50.144:4028",
+		Vendor: "canaan", Model: "Canaan Avalon Nano 3", FirmwareFamily: "avalon_stock", FirmwareString: "nano3-24081201",
+		HashrateHS: 4.1e12, CapturedAt: now.Add(10 * time.Second),
+	})
+	for _, wk := range agg.Snapshot().Workers {
+		if wk.Worker == "nano3" && (wk.Accepted != 5 || wk.Firmware != "avalon_stock") {
+			t.Fatalf("unknown->detected must preserve prior shares, got %+v", wk)
+		}
+	}
+}
