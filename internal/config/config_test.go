@@ -2,6 +2,8 @@ package config
 
 import (
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/NRGdigital/nrg-asic-proxy/internal/sv2"
@@ -33,7 +35,20 @@ func TestNRGSV2PresetAuthorities(t *testing.T) {
 		"nrg-btc-sv1": "NRG Monster GridPool (Stratum V1)",
 	}
 	var ups []UpstreamPoolConfig
+	var btcOrder []string
+	var recommended []string
 	for _, preset := range DefaultPresets() {
+		if preset.Coin == "BTC" {
+			btcOrder = append(btcOrder, preset.ID)
+			if preset.Recommended {
+				recommended = append(recommended, preset.ID)
+			}
+		}
+		if preset.ID == "nrg-datum-sv2" {
+			if !strings.Contains(preset.Notes, "1% TIDES, 0% NRG, DATUM block templates") {
+				t.Fatalf("unexpected DATUM preset notes: %q", preset.Notes)
+			}
+		}
 		if expected, ok := want[preset.ID]; ok {
 			if preset.URL != expected.url || preset.Label != expected.label || preset.Protocol != "sv2" {
 				t.Fatalf("unexpected preset %+v", preset)
@@ -47,6 +62,24 @@ func TestNRGSV2PresetAuthorities(t *testing.T) {
 			}
 			delete(wantLabels, preset.ID)
 		}
+	}
+	wantOrder := []string{
+		"nrg-datum-sv2",
+		"nrg-btc-sv2",
+		"nrg-solo-sv2",
+		"braiins-sv2",
+		"demand-sv2",
+		"foundry-sv1",
+		"antpool-sv1",
+		"f2pool-sv1",
+		"nrg-btc-sv1",
+		"nrg-solo-sv1",
+	}
+	if !slices.Equal(btcOrder, wantOrder) {
+		t.Fatalf("BTC preset order=%v want %v", btcOrder, wantOrder)
+	}
+	if !slices.Equal(recommended, []string{"nrg-datum-sv2"}) {
+		t.Fatalf("recommended BTC presets=%v want [nrg-datum-sv2]", recommended)
 	}
 	if len(want) != 0 {
 		t.Fatalf("missing SV2 presets %v", want)

@@ -86,7 +86,7 @@ func TestPostConfigStartsFreshRun(t *testing.T) {
 	}
 	sn := live.Routes[0]
 	if sn.Accepted != 0 || sn.Rejected != 0 || sn.SavedShares != 0 || len(sn.Workers) != 0 ||
-		sn.SplitActive || sn.PoolSlug != "nrg-monster-btc-sv2" || sn.Upstreams[0].AccountOverride != "nrgdigital" {
+		sn.SplitActive || sn.PoolSlug != "nrg-monster-datum-sv2" || sn.Upstreams[0].AccountOverride != "nrgdigital" {
 		t.Fatalf("wrong live state after reload: %+v", sn)
 	}
 }
