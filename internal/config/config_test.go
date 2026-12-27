@@ -11,33 +11,75 @@ import (
 const testSV2Key = "9auqWEzQDVyd2oe1JVGFLMLHZtCo2FFqZwtKA5gd9xbuEu7PH72" //gitleaks:allow
 
 func TestNRGSV2PresetAuthorities(t *testing.T) {
-	// Public authority keys for the two independent upstreams.
-	want := map[string]string{
-		"nrg-btc-sv2":  "stratum2+tcp://btc.nrg.monster:34265/9cDaR9d6NHV7BkkQLLJg2xY6kX6YUrPbwGTFEhT3HKkxxnmbriA",
-		"nrg-solo-sv2": "stratum2+tcp://solo.nrg.monster:34266/9b649aR917UDhrXTa9vSdrjKK4qRzqmzyhiPVcWckMLtWV8vDTD",
+	// Public authority keys for the three independent NRG Monster SV2 upstreams.
+	want := map[string]struct {
+		url   string
+		label string
+	}{
+		"nrg-btc-sv2": {
+			url:   "stratum2+tcp://btc.nrg.monster:34265/9cDaR9d6NHV7BkkQLLJg2xY6kX6YUrPbwGTFEhT3HKkxxnmbriA",
+			label: "NRG Monster GridPool (Stratum V2)",
+		},
+		"nrg-solo-sv2": {
+			url:   "stratum2+tcp://solo.nrg.monster:34266/9b649aR917UDhrXTa9vSdrjKK4qRzqmzyhiPVcWckMLtWV8vDTD",
+			label: "NRG Monster Solo (Stratum V2)",
+		},
+		"nrg-datum-sv2": {
+			url:   "stratum2+tcp://datum.nrg.monster:34267/9bR2xDqm2fDe6vLjjGf6uKKAuGgsGTAAXZ2ZgBnUD1rb29wFkjd",
+			label: "NRG Monster DATUM (Stratum V2)",
+		},
+	}
+	wantLabels := map[string]string{
+		"nrg-btc-sv1": "NRG Monster GridPool (Stratum V1)",
 	}
 	var ups []UpstreamPoolConfig
 	for _, preset := range DefaultPresets() {
 		if expected, ok := want[preset.ID]; ok {
-			if preset.URL != expected || preset.Protocol != "sv2" {
+			if preset.URL != expected.url || preset.Label != expected.label || preset.Protocol != "sv2" {
 				t.Fatalf("unexpected preset %+v", preset)
 			}
 			ups = append(ups, UpstreamPoolConfig{ID: preset.ID, URL: preset.URL, WeightPct: 50, Enabled: true})
 			delete(want, preset.ID)
 		}
+		if expectedLabel, ok := wantLabels[preset.ID]; ok {
+			if preset.Label != expectedLabel {
+				t.Fatalf("preset %s label=%q want %q", preset.ID, preset.Label, expectedLabel)
+			}
+			delete(wantLabels, preset.ID)
+		}
 	}
 	if len(want) != 0 {
 		t.Fatalf("missing SV2 presets %v", want)
 	}
-	route, err := NormalizeRouteConfig(RouteConfig{Coin: "BTC", Upstreams: ups[:1]}, false)
-	if err != nil {
-		t.Fatal(err)
+	if len(wantLabels) != 0 {
+		t.Fatalf("missing preset labels %v", wantLabels)
 	}
-	if _, err := sv2.DecodeAuthorityKey(route.Upstreams[0].AuthorityKey); err != nil {
-		t.Fatalf("%s: %v", route.Upstreams[0].ID, err)
+	seenKeys := make(map[string]string, len(ups))
+	for _, up := range ups {
+		route, err := NormalizeRouteConfig(RouteConfig{Coin: "BTC", Upstreams: []UpstreamPoolConfig{up}}, false)
+		if err != nil {
+			t.Fatalf("%s normalize: %v", up.ID, err)
+		}
+		key := route.Upstreams[0].AuthorityKey
+		if _, err := sv2.DecodeAuthorityKey(key); err != nil {
+			t.Fatalf("%s: %v", up.ID, err)
+		}
+		if prev, dup := seenKeys[key]; dup {
+			t.Fatalf("%s and %s share the same authority key", prev, up.ID)
+		}
+		seenKeys[key] = up.ID
+	}
+	if got := PoolSlug("datum.nrg.monster", "sv2"); got != "nrg-monster-datum-sv2" {
+		t.Fatalf("datum slug=%q want nrg-monster-datum-sv2", got)
+	}
+	if got := PoolDisplayLabel("datum.nrg.monster"); got != "NRG Monster DATUM" {
+		t.Fatalf("datum label=%q want NRG Monster DATUM", got)
+	}
+	if got := PoolDisplayLabel("btc.nrg.monster"); got != "NRG Monster GridPool" {
+		t.Fatalf("btc label=%q want NRG Monster GridPool", got)
 	}
 	// Multi-pool splitting is reserved for NRG ASIC Proxy Pro.
-	if _, err := NormalizeRouteConfig(RouteConfig{Coin: "BTC", Upstreams: ups}, false); err == nil {
+	if _, err := NormalizeRouteConfig(RouteConfig{Coin: "BTC", Upstreams: ups[:2]}, false); err == nil {
 		t.Fatal("expected multi-pool route to be rejected in Open Core")
 	}
 }

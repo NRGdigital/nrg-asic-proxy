@@ -113,6 +113,8 @@ func PoolSlug(host, protocol string) string {
 	switch {
 	case h == "btc.nrg.monster":
 		slug = "nrg-monster-btc"
+	case h == "datum.nrg.monster":
+		slug = "nrg-monster-datum"
 	case h == "solo.nrg.monster":
 		slug = "nrg-monster-solo"
 	case h == "zec.nrg.monster":
@@ -195,7 +197,9 @@ func PoolDisplayLabel(host string) string {
 	slug := PoolSlug(host, "sv1")
 	switch slug {
 	case "nrg-monster-btc":
-		return "NRG Monster BTC"
+		return "NRG Monster GridPool"
+	case "nrg-monster-datum":
+		return "NRG Monster DATUM"
 	case "nrg-monster-solo":
 		return "NRG Monster Solo"
 	case "nrg-monster-zec":

@@ -18,7 +18,7 @@ func DefaultPresets() []PoolPreset {
 	return []PoolPreset{
 		{
 			ID:          "nrg-btc-sv2",
-			Label:       "NRG Monster BTC (Stratum V2)",
+			Label:       "NRG Monster GridPool (Stratum V2)",
 			Coin:        "BTC",
 			Protocol:    "sv2",
 			URL:         "stratum2+tcp://btc.nrg.monster:34265/9cDaR9d6NHV7BkkQLLJg2xY6kX6YUrPbwGTFEhT3HKkxxnmbriA",
@@ -27,11 +27,19 @@ func DefaultPresets() []PoolPreset {
 		},
 		{
 			ID:       "nrg-btc-sv1",
-			Label:    "NRG Monster BTC (Stratum V1)",
+			Label:    "NRG Monster GridPool (Stratum V1)",
 			Coin:     "BTC",
 			Protocol: "sv1",
 			URL:      "stratum+tcp://btc.nrg.monster:3337",
 			Notes:    "0% fee, classic SV1 high-latency mode",
+		},
+		{
+			ID:       "nrg-datum-sv2",
+			Label:    "NRG Monster DATUM (Stratum V2)",
+			Coin:     "BTC",
+			Protocol: "sv2",
+			URL:      "stratum2+tcp://datum.nrg.monster:34267/9bR2xDqm2fDe6vLjjGf6uKKAuGgsGTAAXZ2ZgBnUD1rb29wFkjd",
+			Notes:    "OCEAN/DATUM block templates, encrypted SV2 Noise_NX, verified live",
 		},
 		{
 			ID:       "nrg-solo-sv2",
