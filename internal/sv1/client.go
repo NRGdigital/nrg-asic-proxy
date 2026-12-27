@@ -19,6 +19,9 @@ import (
 	"github.com/NRGdigital/nrg-asic-proxy/internal/transport"
 )
 
+// ErrAuthRejected indicates the upstream pool explicitly rejected mining.authorize.
+var ErrAuthRejected = errors.New("mining.authorize rejected")
+
 // ClientOption configures a BTC Stratum V1 upstream Client.
 type ClientOption func(*Client)
 
@@ -307,11 +310,11 @@ func (c *Client) Authorize(ctx context.Context, worker string) error {
 		return fmt.Errorf("mining.authorize %s: %w", worker, err)
 	}
 	if hasRPCError(rep.Error) {
-		return fmt.Errorf("mining.authorize rejected: %s", string(rep.Error))
+		return fmt.Errorf("%w: %s", ErrAuthRejected, string(rep.Error))
 	}
 	var ok bool
 	if err := json.Unmarshal(rep.Result, &ok); err != nil || !ok {
-		return fmt.Errorf("mining.authorize returned false or non-bool for %s", worker)
+		return fmt.Errorf("%w: returned false or non-bool for %s", ErrAuthRejected, worker)
 	}
 	c.sink.Emit(telemetry.TelemetryEvent{
 		At:       time.Now().UTC(),

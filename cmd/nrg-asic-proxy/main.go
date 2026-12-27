@@ -5,8 +5,10 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"os"
@@ -628,15 +630,68 @@ func resolveWorkerIdentity(route config.RouteConfig, pool config.UpstreamPoolCon
 	return strings.TrimSpace(pool.Wallet)
 }
 
+const (
+	defaultMinBackoff     = time.Second
+	authRejectMinBackoff  = 5 * time.Second
+	maxReconnectBackoff   = 60 * time.Second
+	stableSessionDuration = 30 * time.Second
+)
+
 func nextBackoff(cur time.Duration) time.Duration {
 	if cur <= 0 {
-		return time.Second
+		return defaultMinBackoff
 	}
 	cur *= 2
-	if cur > 60*time.Second {
-		return 60 * time.Second
+	if cur > maxReconnectBackoff {
+		return maxReconnectBackoff
 	}
 	return cur
+}
+
+func isAuthRejectionError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, sv1.ErrAuthRejected) {
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "mining.authorize rejected") ||
+		strings.Contains(msg, "mining.authorize returned false") ||
+		strings.Contains(msg, "expected address.worker") ||
+		strings.Contains(msg, "invalid-user-identity")
+}
+
+func computeReconnectBackoff(cur time.Duration, wasAuthorized bool, authorizedFor time.Duration, authRejected bool) (base, next time.Duration) {
+	if !authRejected && wasAuthorized && authorizedFor >= stableSessionDuration {
+		cur = defaultMinBackoff
+	}
+	if authRejected && cur < authRejectMinBackoff {
+		cur = authRejectMinBackoff
+	}
+	if cur <= 0 {
+		cur = defaultMinBackoff
+	}
+	if cur > maxReconnectBackoff {
+		cur = maxReconnectBackoff
+	}
+	return cur, nextBackoff(cur)
+}
+
+func applyBackoffJitter(base time.Duration, r float64) time.Duration {
+	if r < 0 {
+		r = 0
+	} else if r > 1 {
+		r = 1
+	}
+	d := time.Duration(float64(base) * (0.8 + 0.4*r))
+	if d > maxReconnectBackoff {
+		return maxReconnectBackoff
+	}
+	if d < time.Millisecond {
+		return time.Millisecond
+	}
+	return d
 }
 
 func syncRouteSplits(agg *audit.Aggregator, route config.RouteConfig) {
@@ -911,18 +966,50 @@ type poolGroup struct {
 	dispatched *poolState
 	pools      map[string]*poolState
 	handoff    bool
+	nowFn      func() time.Time
+	sleepFn    func(context.Context, time.Duration) bool
+	randFn     func() float64
+}
+
+func (g *poolGroup) now() time.Time {
+	if g.nowFn != nil {
+		return g.nowFn()
+	}
+	return time.Now()
+}
+
+func (g *poolGroup) randFloat() float64 {
+	if g.randFn != nil {
+		return g.randFn()
+	}
+	return rand.Float64()
+}
+
+func (g *poolGroup) sleep(ctx context.Context, d time.Duration) bool {
+	if g.sleepFn != nil {
+		return g.sleepFn(ctx, d)
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+		return true
+	}
 }
 
 type poolState struct {
-	config     config.UpstreamPoolConfig
-	link       *poolLink
-	session    *transport.SessionInfo
-	job        *transport.Job
-	diff       float64
-	jobDiff    float64
-	lastErr    error
-	needClean  bool
-	authorized bool
+	config       config.UpstreamPoolConfig
+	link         *poolLink
+	session      *transport.SessionInfo
+	job          *transport.Job
+	diff         float64
+	jobDiff      float64
+	lastErr      error
+	needClean    bool
+	authorized   bool
+	authorizedAt time.Time
 }
 
 // poolLink lives for exactly one connection. SV1 needs the configured payout
@@ -1343,35 +1430,43 @@ func (g *poolGroup) refreshLocked(updated *poolState, force bool) time.Time {
 }
 
 func (g *poolGroup) runPool(p *poolState) {
-	backoff := time.Second
+	backoff := defaultMinBackoff
 	for g.ctx.Err() == nil {
 		err := g.connectAndServe(p)
 		if g.ctx.Err() != nil {
 			return
 		}
 		g.mu.Lock()
-		if p.link != nil {
-			backoff = time.Second
+		wasAuthorized := p.authorized
+		var authorizedFor time.Duration
+		if wasAuthorized && !p.authorizedAt.IsZero() {
+			authorizedFor = g.now().Sub(p.authorizedAt)
 		}
+		authRejected := isAuthRejectionError(err)
+		baseWait, nextWait := computeReconnectBackoff(backoff, wasAuthorized, authorizedFor, authRejected)
+		wait := applyBackoffJitter(baseWait, g.randFloat())
 		g.book.Invalidate(p.config.ID)
 		p.authorized = false
+		p.authorizedAt = time.Time{}
 		p.link, p.session, p.job, p.diff, p.lastErr = nil, nil, nil, 0, err
 		if g.active == p {
 			if g.route.SV2Channel == "aggregate" && len(g.pools) == 1 {
-				g.btcSrv.MarkUpstreamDown(time.Now())
+				g.btcSrv.MarkUpstreamDown(g.now())
 			} else {
 				g.refreshLocked(p, true)
 			}
 			g.agg.Emit(telemetry.TelemetryEvent{Kind: telemetry.KindUpstreamDown, PoolSlug: p.config.Slug, Reason: err.Error()})
 		}
 		g.mu.Unlock()
-		log.Printf("upstream[%s]: %v (retrying in %s)", p.config.Slug, err, backoff)
-		select {
-		case <-g.ctx.Done():
-			return
-		case <-time.After(backoff):
+		if authRejected {
+			log.Printf("upstream[%s]: auth rejected (backing off %s): %v", p.config.Slug, wait.Round(time.Millisecond), err)
+		} else {
+			log.Printf("upstream[%s]: %v (retrying in %s)", p.config.Slug, err, wait.Round(time.Millisecond))
 		}
-		backoff = nextBackoff(backoff)
+		if !g.sleep(g.ctx, wait) {
+			return
+		}
+		backoff = nextWait
 	}
 }
 
@@ -1436,6 +1531,11 @@ func (g *poolGroup) connectAndServe(p *poolState) error {
 	g.mu.Lock()
 	p.link, p.session, p.lastErr = c, &session, nil
 	p.authorized = ready == nil
+	if p.authorized {
+		p.authorizedAt = g.now()
+	} else {
+		p.authorizedAt = time.Time{}
+	}
 	g.refreshLocked(p, true)
 	g.mu.Unlock()
 	for {
@@ -1450,6 +1550,7 @@ func (g *poolGroup) connectAndServe(p *poolState) error {
 			}
 			g.mu.Lock()
 			p.authorized = true
+			p.authorizedAt = g.now()
 			if p.job != nil {
 				g.refreshLocked(p, false)
 			}
