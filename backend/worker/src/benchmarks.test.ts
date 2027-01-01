@@ -116,8 +116,8 @@ test("ASIC vendor and coin filters retain ZEC catalog quirks and mark SV2 inappl
     ...sample("asics").data.rows[2],
     live: {
       samples: 1, steady_state_samples: 0, distinct_rigs: 1, total_workers_observed: 1, audited_hours: 1,
-      median_hs: 830000, p25_hs: 830000, p75_hs: 830000,
-      median_pct_of_nameplate: 98.81, median_reject_pct: 0.44, median_saved_pct: 2.02,
+      median_hs: null, p25_hs: null, p75_hs: null,
+      median_pct_of_nameplate: null, median_reject_pct: 0.44, median_saved_pct: 2.02,
       tuning_breakdown: { nominal: 0, underclock: 0, overclock: 0, unknown: 1 },
     },
     median_bandwidth_reduction_pct: 2.64,
@@ -646,4 +646,66 @@ test("populated v1 database migrates cleanly via 0004_audit_v2.sql and ingests v
   assert.equal(nomRes.status, 200);
   const nomData = await nomRes.json() as { data: { rows: Array<{ model: string }> } };
   assert.deepEqual(nomData.data.rows.map(r => r.model), ["Antminer S21"]);
+});
+
+test("mixed v1 rows return null nameplate/hashrate medians and do not skew v2 steady-state samples", async (t) => {
+  const { get, submit } = fixture(t);
+
+  // Legacy mixed-fleet v1 receipt stamping 200 TH/s onto Canaan Avalon Nano 3 (4 TH/s nameplate).
+  const v1Mixed = sample("receipt");
+  v1Mixed.receipt_id = "44444444444444444444444444444444";
+  v1Mixed.worker_count = 5;
+  v1Mixed.asic.model = "Canaan Avalon Nano 3";
+  v1Mixed.asic.model_counts = { "Canaan Avalon Nano 3": 3, "Avalon Q": 1, "Antminer S21": 1 };
+  v1Mixed.hashrate.proxy_verified_hs = 200e12;
+  await submit(v1Mixed);
+
+  const before = (await get("asics?tuning=all")).rows.find((r: { model: string }) => r.model === "Canaan Avalon Nano 3");
+  assert.equal(before.live.samples, 1);
+  assert.equal(before.live.steady_state_samples, 0);
+  assert.equal(before.live.median_hs, null);
+  assert.equal(before.live.p25_hs, null);
+  assert.equal(before.live.p75_hs, null);
+  assert.equal(before.live.median_pct_of_nameplate, null);
+  assert.equal(before.live.audited_hours, 1);
+  assert.equal(before.median_bandwidth_reduction_pct, 63.57);
+  assert.equal(before.live.median_reject_pct, 0.5);
+  assert.equal(before.live.median_saved_pct, 0.97);
+  assert.equal(before.sv1_to_sv2_compat.receipts, 1);
+
+  // Add a clean v2 steady-state sample for Nano 3 (3.8 TH/s = 95% of 4 TH/s nameplate).
+  const baseModel = makeV2Receipt().models[0];
+  const v2 = makeV2Receipt({
+    receipt_id: "55555555555555555555555555555555",
+    worker_count: 1,
+    models: [
+      {
+        ...baseModel,
+        model: "Canaan Avalon Nano 3",
+        vendor: "canaan",
+        firmware_family: "avalon_stock",
+        firmware_string: "nano3-25103101",
+        worker_count: 1,
+        asic_api_covered_workers: 1,
+        steady_state: true,
+        proxy_verified_hs: 3.8e12,
+        asic_reported_hs: 3.8e12,
+        advertised_devfee_pct: 0,
+        observed_devfee_pct: 0,
+        hidden_fee_pct: 0,
+        hidden_fee: { asic_reported_hs: 3.8e12, proxy_verified_hs: 3.8e12, ratio: 1, ci_low: 0.95, ci_high: 1.05, verdict: "ok" },
+      },
+    ],
+  });
+  await submit(v2);
+
+  const after = (await get("asics?tuning=all")).rows.find((r: { model: string }) => r.model === "Canaan Avalon Nano 3");
+  assert.equal(after.live.samples, 2);
+  assert.equal(after.live.steady_state_samples, 1);
+  assert.equal(after.live.median_hs, 3.8e12);
+  assert.equal(after.live.p25_hs, 3.8e12);
+  assert.equal(after.live.p75_hs, 3.8e12);
+  assert.equal(after.live.median_pct_of_nameplate, 95);
+  assert.equal(after.live.audited_hours, 2);
+  assert.equal(after.sv1_to_sv2_compat.receipts, 2);
 });

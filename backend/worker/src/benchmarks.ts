@@ -247,9 +247,8 @@ function asicRow(asic: Asic, samples: Sample[], baselines: Map<string, Asic>) {
   const algorithm = metadata.algorithms.find(a => a.coin === coin)!;
   const distinct = rigs(samples);
   const steadyV2 = samples.filter(s => s.schema_version === "nrgasic.audit.v2" && Boolean(s.steady_state));
-  const rateSamples = steadyV2.length ? steadyV2 : samples;
-  const rates = sorted(rateSamples, perUnitHs);
-  const pctValues = rateSamples
+  const rates = sorted(steadyV2, perUnitHs);
+  const pctValues = steadyV2
     .map(s => evaluateSampleTuning(s, baselines).pctOfNameplate)
     .filter((v): v is number => v !== null && Number.isFinite(v))
     .sort((a, b) => a - b);
