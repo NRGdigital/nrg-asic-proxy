@@ -7,7 +7,7 @@ func SampleBTCReceipt() *Receipt {
 	reported := 4.02e12
 	handshake := 148.5
 	r := &Receipt{
-		SchemaVersion:    SchemaVersion,
+		SchemaVersion:    SchemaVersionV1,
 		ReceiptID:        "0123456789abcdef0123456789abcdef",
 		ProxyVersion:     "0.1.0-dev",
 		SetupMode:        "rig",
@@ -120,7 +120,7 @@ func SampleBTCReceipt() *Receipt {
 func SampleZECReceipt() *Receipt {
 	nameplate := 840000.0
 	r := &Receipt{
-		SchemaVersion:    SchemaVersion,
+		SchemaVersion:    SchemaVersionV1,
 		ReceiptID:        "fedcba9876543210fedcba9876543210",
 		ProxyVersion:     "0.1.0-dev",
 		SetupMode:        "rig",

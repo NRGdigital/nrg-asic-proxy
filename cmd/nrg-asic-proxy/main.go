@@ -414,6 +414,12 @@ func main() {
 		return
 	}
 
+	proxyHashPrefix, err := audit.LoadOrCreateProxyHashPrefix(cfg.DataDir)
+	if err != nil {
+		log.Printf("proxy instance id warning: %v (using ephemeral id)", err)
+		proxyHashPrefix, _ = audit.LoadOrCreateProxyHashPrefix("")
+	}
+
 	reporter := audit.NewReporter(audit.ReporterConfig{
 		NoReport:    cfg.NoReport,
 		ReportURL:   cfg.ReportURL,
@@ -462,6 +468,7 @@ func main() {
 			}
 			rec, err := it.agg.BuildReceipt(audit.ReceiptParams{
 				ProxyVersion:     config.Version,
+				ProxyHashPrefix:  proxyHashPrefix,
 				SetupMode:        cfg.Mode,
 				RouteID:          it.route.ID,
 				Coin:             transport.Coin(it.route.Coin),
@@ -472,6 +479,7 @@ func main() {
 				Wallet:           wallet,
 				MinBaselineSec:   cfg.MinBaselineSec,
 				MinBaselineShare: cfg.MinBaselineShares,
+				PeekOnly:         dryRun,
 				Capabilities: audit.ReceiptCapabilities{
 					ASICAPI:        len(items) == 1 && len(rm.ListASICAPIs()) > 0,
 					MultiWorker:    len(snap.Workers) > 1,
@@ -1074,6 +1082,12 @@ func (c *poolLink) Emit(ev telemetry.TelemetryEvent) {
 	case telemetry.KindShareForwarded:
 		if c.pool.config.Protocol == "sv1" {
 			ev.Worker = ""
+		}
+	case telemetry.KindBytes:
+		if ev.Worker == "" && c.group.route.SV2Channel != "aggregate" {
+			c.group.mu.Lock()
+			ev.Worker = c.group.worker
+			c.group.mu.Unlock()
 		}
 	}
 	c.group.agg.Emit(ev)

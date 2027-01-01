@@ -3,6 +3,7 @@
   "generated_at": 1766533600,
   "data": {
     "receipt_schema": "nrgasic.audit.v1",
+    "supported_receipt_schemas": ["nrgasic.audit.v1", "nrgasic.audit.v2"],
     "coins": ["BTC", "ZEC"],
     "algorithms": [
       { "id": "sha256d", "coin": "BTC", "unit": "TH/s" },
@@ -19,6 +20,7 @@
       "unknown"
     ],
     "protocol_modes": ["sv1->sv2", "sv1->sv1", "zip301->zip301"],
+    "tuning_buckets": ["nominal", "underclock", "overclock", "unknown"],
     "latency_tiers": [
       { "id": "lan", "max_ms": 10 },
       { "id": "good", "max_ms": 60 },

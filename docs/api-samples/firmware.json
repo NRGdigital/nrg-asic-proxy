@@ -107,13 +107,23 @@
         "model": "Canaan Avalon Nano 3",
         "coin": "BTC",
         "samples": 1,
+        "steady_state_samples": 0,
         "distinct_rigs": 1,
+        "total_workers_observed": 1,
         "median_pct_of_nameplate": 98.0,
         "median_reject_pct": 0.5,
+        "median_advertised_devfee_pct": null,
+        "median_observed_devfee_pct": null,
         "median_hidden_fee_pct": 2.49,
         "hidden_fee_ci": { "low": -2.99, "high": 7.92 },
         "sv2_translation_share_pct": 100.0,
-        "verification_status": "estimated"
+        "verification_status": "estimated",
+        "tuning_breakdown": {
+          "nominal": 0,
+          "underclock": 0,
+          "overclock": 0,
+          "unknown": 1
+        }
       }
     ]
   },

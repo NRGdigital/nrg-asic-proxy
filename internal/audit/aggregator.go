@@ -1,8 +1,6 @@
 package audit
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"math"
 	"math/big"
@@ -86,6 +84,19 @@ type WorkerStats struct {
 	steadyAccepted    int64
 	steadyASICSum     float64
 	steadyASICSamples int64
+	ivWork            *big.Int
+	ivSubmitted       int64
+	ivAccepted        int64
+	ivRejected        int64
+	ivDroppedStale    int64
+	ivDroppedDup      int64
+	ivLANInBytes      int64
+	ivLANOutBytes     int64
+	ivWANInBytes      int64
+	ivWANOutBytes     int64
+	ivASICSum         float64
+	ivASICSamples     int64
+	ivSawNonSteady    bool
 	connected         bool
 	vendor            string
 	rateKey           string
@@ -156,9 +167,10 @@ type LiveSnapshot struct {
 	MinerOverrides    []RouteOverrideSummary `json:"miner_overrides,omitempty"`
 }
 
-// ReceiptParams carries static identity metadata when building an nrgasic.audit.v1 receipt.
+// ReceiptParams carries static identity metadata when building an nrgasic.audit.v2 receipt.
 type ReceiptParams struct {
 	ProxyVersion     string
+	ProxyHashPrefix  string
 	SetupMode        string
 	RouteID          string
 	Coin             transport.Coin
@@ -177,68 +189,88 @@ type ReceiptParams struct {
 	Capabilities     ReceiptCapabilities
 	MinBaselineSec   int
 	MinBaselineShare int
+	PeekOnly         bool // when true (e.g. dry-run), do not reset interval delta accumulators
 }
 
 // Aggregator consumes telemetry.TelemetryEvent values and computes live metrics
 // plus finalized nrgasic.audit.v1 receipts.
 type Aggregator struct {
-	mu               sync.Mutex
-	startedAt        time.Time
-	now              func() time.Time
-	routeID          string
-	coin             transport.Coin
-	algoProfile      algo.Profile
-	protocolMode     string
-	poolSlug         string
-	activePoolID     string
-	splitActive      bool
-	submittedLAN     int64
-	forwardedWAN     int64
-	filteredTarget   int64
-	accepted         int64
-	rejected         int64
-	droppedStale     int64
-	droppedDup       int64
-	lostOutage       int64
-	acceptedWork     *big.Int
-	recentWork       []shareSample
-	lanInBytes       int64
-	lanOutBytes      int64
-	wanInBytes       int64
-	wanOutBytes      int64
-	outageEvents     int64
-	outageStart      time.Time
-	outageTotalSec   float64
-	resumedSessions  int64
-	keepaliveJobs    int64
-	sv2HandshakeMS   *float64
-	upstreamStatus   string
-	upstreamError    string
-	activeJobID      string
-	activeJobAt      time.Time
-	connectedSess    int
-	lanRTTs          []float64
-	wanRTTs          []float64
-	workers          map[string]*WorkerStats
-	workerAliases    map[string]string
-	ipToWorker       map[string]string
-	listenPort       int
-	apiActive        bool
-	asicSamples      int64
-	deviceRates      map[string]deviceRate
-	asicReportedLast float64
-	minBaselineSec   int
-	minBaselineShare int
-	upstreams        []RouteUpstreamSummary
-	minerOverrides   []RouteOverrideSummary
-	onFirmwareChange func(worker, ip, oldFW, newFW string)
+	mu                sync.Mutex
+	startedAt         time.Time
+	now               func() time.Time
+	routeID           string
+	coin              transport.Coin
+	algoProfile       algo.Profile
+	protocolMode      string
+	poolSlug          string
+	activePoolID      string
+	splitActive       bool
+	submittedLAN      int64
+	forwardedWAN      int64
+	filteredTarget    int64
+	accepted          int64
+	rejected          int64
+	droppedStale      int64
+	droppedDup        int64
+	lostOutage        int64
+	acceptedWork      *big.Int
+	recentWork        []shareSample
+	lanInBytes        int64
+	lanOutBytes       int64
+	wanInBytes        int64
+	wanOutBytes       int64
+	outageEvents      int64
+	outageStart       time.Time
+	outageTotalSec    float64
+	resumedSessions   int64
+	keepaliveJobs     int64
+	sv2HandshakeMS    *float64
+	upstreamStatus    string
+	upstreamError     string
+	activeJobID       string
+	activeJobAt       time.Time
+	connectedSess     int
+	lanRTTs           []float64
+	wanRTTs           []float64
+	workers           map[string]*WorkerStats
+	workerAliases     map[string]string
+	ipToWorker        map[string]string
+	listenPort        int
+	apiActive         bool
+	asicSamples       int64
+	deviceRates       map[string]deviceRate
+	asicReportedLast  float64
+	minBaselineSec    int
+	minBaselineShare  int
+	proxyHashPrefix   string
+	adoptedWalletHash string
+	lastCheckpointAt  time.Time
+	ivSubmittedLAN    int64
+	ivAccepted        int64
+	ivRejected        int64
+	ivDroppedStale    int64
+	ivDroppedDup      int64
+	ivLostOutage      int64
+	ivLANInBytes      int64
+	ivLANOutBytes     int64
+	ivWANInBytes      int64
+	ivWANOutBytes     int64
+	ivUnattrLANIn     int64
+	ivUnattrLANOut    int64
+	ivUnattrWANIn     int64
+	ivUnattrWANOut    int64
+	upstreams         []RouteUpstreamSummary
+	minerOverrides    []RouteOverrideSummary
+	onFirmwareChange  func(worker, ip, oldFW, newFW string)
 }
 
 // NewAggregator constructs a thread-safe Aggregator for a route.
 func NewAggregator(routeID string, coin transport.Coin, protocolMode, poolSlug string) *Aggregator {
 	now := time.Now().UTC()
+	proxyHash, _ := LoadOrCreateProxyHashPrefix("")
 	return &Aggregator{
 		startedAt:        now,
+		lastCheckpointAt: now,
 		now:              func() time.Time { return time.Now().UTC() },
 		routeID:          routeID,
 		coin:             coin,
@@ -253,6 +285,16 @@ func NewAggregator(routeID string, coin transport.Coin, protocolMode, poolSlug s
 		ipToWorker:       make(map[string]string),
 		minBaselineSec:   1800,
 		minBaselineShare: 20,
+		proxyHashPrefix:  proxyHash,
+	}
+}
+
+// SetProxyHashPrefix sets the persistent hashed instance identifier emitted in v2 receipts.
+func (a *Aggregator) SetProxyHashPrefix(prefix string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if p := strings.TrimSpace(prefix); p != "" {
+		a.proxyHashPrefix = p
 	}
 }
 
@@ -263,6 +305,7 @@ func (a *Aggregator) SetClock(fn func() time.Time) {
 	if fn != nil {
 		a.now = fn
 		a.startedAt = fn()
+		a.lastCheckpointAt = fn()
 	}
 }
 
@@ -339,6 +382,21 @@ func (a *Aggregator) setWorkerIdentity(minerLogin, upstreamIdentity, remoteIP st
 				if stray.acceptedWork != nil {
 					ws.acceptedWork.Add(ws.acceptedWork, stray.acceptedWork)
 				}
+				if stray.ivWork != nil {
+					if ws.ivWork == nil {
+						ws.ivWork = big.NewInt(0)
+					}
+					ws.ivWork.Add(ws.ivWork, stray.ivWork)
+				}
+				ws.ivSubmitted += stray.ivSubmitted
+				ws.ivAccepted += stray.ivAccepted
+				ws.ivRejected += stray.ivRejected
+				ws.ivDroppedStale += stray.ivDroppedStale
+				ws.ivDroppedDup += stray.ivDroppedDup
+				ws.ivLANInBytes += stray.ivLANInBytes
+				ws.ivLANOutBytes += stray.ivLANOutBytes
+				ws.ivWANInBytes += stray.ivWANInBytes
+				ws.ivWANOutBytes += stray.ivWANOutBytes
 				ws.recentWork = append(ws.recentWork, stray.recentWork...)
 				ws.longWork = append(ws.longWork, stray.longWork...)
 				if stray.LastRejectReason != "" && ws.LastRejectReason == "" {
@@ -436,17 +494,43 @@ func (a *Aggregator) Emit(ev telemetry.TelemetryEvent) {
 		switch ev.Direction {
 		case telemetry.DirLANIn:
 			a.lanInBytes += ev.Bytes
+			a.ivLANInBytes += ev.Bytes
+			if ws != nil {
+				ws.ivLANInBytes += ev.Bytes
+			} else {
+				a.ivUnattrLANIn += ev.Bytes
+			}
 		case telemetry.DirLANOut:
 			a.lanOutBytes += ev.Bytes
+			a.ivLANOutBytes += ev.Bytes
+			if ws != nil {
+				ws.ivLANOutBytes += ev.Bytes
+			} else {
+				a.ivUnattrLANOut += ev.Bytes
+			}
 		case telemetry.DirWANIn:
 			a.wanInBytes += ev.Bytes
+			a.ivWANInBytes += ev.Bytes
+			if ws != nil {
+				ws.ivWANInBytes += ev.Bytes
+			} else {
+				a.ivUnattrWANIn += ev.Bytes
+			}
 		case telemetry.DirWANOut:
 			a.wanOutBytes += ev.Bytes
+			a.ivWANOutBytes += ev.Bytes
+			if ws != nil {
+				ws.ivWANOutBytes += ev.Bytes
+			} else {
+				a.ivUnattrWANOut += ev.Bytes
+			}
 		}
 	case telemetry.KindShareSubmitted:
 		a.submittedLAN++
+		a.ivSubmittedLAN++
 		if ws != nil {
 			ws.SubmittedLAN++
+			ws.ivSubmitted++
 			ws.lastShareAt = at
 		}
 	case telemetry.KindShareForwarded:
@@ -455,16 +539,21 @@ func (a *Aggregator) Emit(ev telemetry.TelemetryEvent) {
 		a.filteredTarget++
 	case telemetry.KindShareDroppedStale:
 		a.droppedStale++
+		a.ivDroppedStale++
 		if ws != nil {
 			ws.DroppedStale++
+			ws.ivDroppedStale++
 		}
 	case telemetry.KindShareDroppedDup:
 		a.droppedDup++
+		a.ivDroppedDup++
 		if ws != nil {
 			ws.DroppedDup++
+			ws.ivDroppedDup++
 		}
 	case telemetry.KindShareLostOutage:
 		a.lostOutage++
+		a.ivLostOutage++
 	case telemetry.KindShareAck:
 		work := ev.Work
 		if (work == nil || work.Sign() <= 0) && ev.Difficulty > 0 {
@@ -472,12 +561,17 @@ func (a *Aggregator) Emit(ev telemetry.TelemetryEvent) {
 		}
 		if ev.Accepted {
 			a.accepted++
+			a.ivAccepted++
 			if work != nil && work.Sign() > 0 {
 				a.acceptedWork.Add(a.acceptedWork, work)
 				wCopy := new(big.Int).Set(work)
 				a.recentWork = appendShareSampleWindow(a.recentWork, at, wCopy, rollingRateWindow)
 				if ws != nil {
 					ws.acceptedWork.Add(ws.acceptedWork, wCopy)
+					if ws.ivWork == nil {
+						ws.ivWork = big.NewInt(0)
+					}
+					ws.ivWork.Add(ws.ivWork, wCopy)
 					ws.recentWork = appendShareSampleWindow(ws.recentWork, at, wCopy, rollingRateWindow)
 					ws.longWork = appendShareSampleWindow(ws.longWork, at, wCopy, longRateWindow)
 					if isSteadyMiningState(ws.MinerState) {
@@ -494,12 +588,15 @@ func (a *Aggregator) Emit(ev telemetry.TelemetryEvent) {
 			}
 			if ws != nil {
 				ws.Accepted++
+				ws.ivAccepted++
 				ws.lastShareAt = at
 			}
 		} else {
 			a.rejected++
+			a.ivRejected++
 			if ws != nil {
 				ws.Rejected++
+				ws.ivRejected++
 				ws.lastShareAt = at
 				if ev.Reason != "" {
 					ws.LastRejectReason = ev.Reason
@@ -699,6 +796,7 @@ func (a *Aggregator) RecordASICSnapshot(snap asicapi.Snapshot) {
 			ws.ReportedDevFeePct = &v
 		}
 		if !isSteadyMiningState(ws.MinerState) {
+			ws.ivSawNonSteady = true
 			resetSteadyDevFeeLocked(ws)
 		} else if snap.HashrateHS > 0 {
 			if ws.steadyStart.IsZero() {
@@ -706,6 +804,8 @@ func (a *Aggregator) RecordASICSnapshot(snap asicapi.Snapshot) {
 			}
 			ws.steadyASICSum += snap.HashrateHS
 			ws.steadyASICSamples++
+			ws.ivASICSum += snap.HashrateHS
+			ws.ivASICSamples++
 		}
 	}
 	a.mu.Unlock()
@@ -878,7 +978,9 @@ func (a *Aggregator) Snapshot() LiveSnapshot {
 	}
 }
 
-// BuildReceipt constructs and SHA-256-finalizes an nrgasic.audit.v1 Receipt.
+// BuildReceipt constructs and SHA-256-finalizes an nrgasic.audit.v2 Receipt
+// with persistent proxy_hash_prefix, interval deltas, per-model breakdowns, and
+// strictly gated DevFee measurements.
 func (a *Aggregator) BuildReceipt(p ReceiptParams) (*Receipt, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -887,6 +989,14 @@ func (a *Aggregator) BuildReceipt(p ReceiptParams) (*Receipt, error) {
 	dur := int64(now.Sub(a.startedAt).Seconds())
 	if dur < 1 {
 		dur = 1
+	}
+	ckptStart := a.lastCheckpointAt
+	if ckptStart.IsZero() {
+		ckptStart = a.startedAt
+	}
+	ivSec := int64(now.Sub(ckptStart).Seconds())
+	if ivSec < 1 {
+		ivSec = 1
 	}
 	activeSec := dur
 	proxyHS := workPerSecond(a.acceptedWork, float64(activeSec))
@@ -903,34 +1013,12 @@ func (a *Aggregator) BuildReceipt(p ReceiptParams) (*Receipt, error) {
 	p.Capabilities.ASICAPI = p.Capabilities.ASICAPI || a.apiActive || a.asicSamples > 0
 	p.Capabilities.MultiWorker = p.Capabilities.MultiWorker || len(a.workers) > 1
 
-	var hiddenFee *ReceiptHiddenFee
-	if asicReported != nil && *asicReported > 0 && a.accepted > 0 {
-		ratio := round4(proxyHS / *asicReported)
-		if ratio > 0 {
-			verdict := "insufficient_data"
-			if a.accepted >= int64(a.minBaselineShare) {
-				if (ciHigh / *asicReported) < 0.96 {
-					verdict = "suspected"
-				} else {
-					verdict = "ok"
-				}
-			}
-			hiddenFee = &ReceiptHiddenFee{
-				ASICReportedHS:  *asicReported,
-				ProxyVerifiedHS: proxyHS,
-				Ratio:           ratio,
-				CILow:           round4(ciLow / *asicReported),
-				CIHigh:          round4(ciHigh / *asicReported),
-				Verdict:         verdict,
-			}
-		}
-	}
-
 	lanRTT := computeRTTStats(a.lanRTTs)
 	wanRTT := computeRTTStats(a.wanRTTs)
 	tier := LatencyTier(wanRTT.P50, wanRTT.Samples)
 
 	hardware := a.receiptHardwareLocked(p)
+	hardware.Model = CanonicalModelName(hardware.Model)
 
 	id, err := NewReceiptID()
 	if err != nil {
@@ -954,14 +1042,55 @@ func (a *Aggregator) BuildReceipt(p ReceiptParams) (*Receipt, error) {
 	}
 
 	if strings.TrimSpace(p.Wallet) != "" {
-		sum := sha256.Sum256([]byte(strings.TrimSpace(p.Wallet)))
-		hardware.WalletHashPrefix = hex.EncodeToString(sum[:])[:12]
+		hardware.WalletHashPrefix = HashPrefix12(p.Wallet)
+	} else if a.adoptedWalletHash != "" {
+		hardware.WalletHashPrefix = a.adoptedWalletHash
+	}
+
+	proxyHash := strings.TrimSpace(p.ProxyHashPrefix)
+	if proxyHash == "" {
+		proxyHash = a.proxyHashPrefix
+	}
+
+	interval := &ReceiptInterval{
+		IntervalSec:             ivSec,
+		DeltaSharesSubmittedLAN: a.ivSubmittedLAN,
+		DeltaSharesAccepted:     a.ivAccepted,
+		DeltaSharesRejected:     a.ivRejected,
+		DeltaSharesSaved:        a.ivDroppedStale + a.ivDroppedDup,
+		DeltaSharesLostOutage:   a.ivLostOutage,
+		DeltaLANInBytes:         a.ivLANInBytes,
+		DeltaLANOutBytes:        a.ivLANOutBytes,
+		DeltaWANInBytes:         a.ivWANInBytes,
+		DeltaWANOutBytes:        a.ivWANOutBytes,
+		BandwidthReductionPct:   BandwidthReductionPct(a.ivLANInBytes, a.ivLANOutBytes, a.ivWANInBytes, a.ivWANOutBytes),
+	}
+
+	models := a.buildReceiptModelsLocked(p, hardware, now, ivSec)
+
+	var hiddenFee *ReceiptHiddenFee
+	if len(models) == 1 {
+		if models[0].WorkerCount > 0 {
+			hiddenFee = models[0].HiddenFee
+		}
+	} else if len(models) > 1 {
+		// Prevent mixed-fleet contamination on top-level v1-compatible summary fields.
+		for _, m := range models {
+			if m.Model == hardware.Model {
+				proxyHS = m.ProxyVerifiedHS
+				ciLow, ciHigh = poissonCI95(proxyHS, m.DeltaSharesAccepted)
+				asicReported = m.ASICReportedHS
+				hiddenFee = m.HiddenFee
+				break
+			}
+		}
 	}
 
 	r := &Receipt{
-		SchemaVersion:    SchemaVersion,
+		SchemaVersion:    SchemaVersionV2,
 		ReceiptID:        id,
 		ProxyVersion:     p.ProxyVersion,
+		ProxyHashPrefix:  proxyHash,
 		SetupMode:        p.SetupMode,
 		RouteID:          a.routeID,
 		Coin:             string(a.coin),
@@ -977,6 +1106,8 @@ func (a *Aggregator) BuildReceipt(p ReceiptParams) (*Receipt, error) {
 		DurationSec:      dur,
 		ActiveMiningSec:  activeSec,
 		WorkerCount:      len(a.workers),
+		Interval:         interval,
+		Models:           models,
 		ASIC:             hardware,
 		Hashrate: ReceiptHashrate{
 			ProxyVerifiedHS: proxyHS,
@@ -1023,7 +1154,304 @@ func (a *Aggregator) BuildReceipt(p ReceiptParams) (*Receipt, error) {
 	if err := Finalize(r); err != nil {
 		return nil, err
 	}
+	if !p.PeekOnly {
+		a.resetIntervalLocked(now)
+	}
 	return r, nil
+}
+
+func (a *Aggregator) resetIntervalLocked(now time.Time) {
+	a.lastCheckpointAt = now
+	a.ivSubmittedLAN = 0
+	a.ivAccepted = 0
+	a.ivRejected = 0
+	a.ivDroppedStale = 0
+	a.ivDroppedDup = 0
+	a.ivLostOutage = 0
+	a.ivLANInBytes = 0
+	a.ivLANOutBytes = 0
+	a.ivWANInBytes = 0
+	a.ivWANOutBytes = 0
+	a.ivUnattrLANIn = 0
+	a.ivUnattrLANOut = 0
+	a.ivUnattrWANIn = 0
+	a.ivUnattrWANOut = 0
+	for _, w := range a.workers {
+		w.ivWork = big.NewInt(0)
+		w.ivSubmitted = 0
+		w.ivAccepted = 0
+		w.ivRejected = 0
+		w.ivDroppedStale = 0
+		w.ivDroppedDup = 0
+		w.ivLANInBytes = 0
+		w.ivLANOutBytes = 0
+		w.ivWANInBytes = 0
+		w.ivWANOutBytes = 0
+		w.ivASICSum = 0
+		w.ivASICSamples = 0
+		w.ivSawNonSteady = !isSteadyMiningState(w.MinerState)
+	}
+}
+
+func (a *Aggregator) buildReceiptModelsLocked(p ReceiptParams, fallback ReceiptASIC, now time.Time, ivSec int64) []ReceiptModel {
+	type modelKey struct {
+		model, family, fwStr string
+	}
+	type cohort struct {
+		key        modelKey
+		workers    []*WorkerStats
+		meta       ReceiptASIC
+		modelSrcs  map[string]int
+		vendors    map[string]int
+		userAgents map[string]int
+	}
+	cohorts := make(map[modelKey]*cohort)
+	for _, w := range a.workers {
+		if a.connectedSess > 0 && !w.connected && w.ivAccepted == 0 && w.ivSubmitted == 0 {
+			continue
+		}
+		hw := workerHardware(w)
+		if p.ModelOverride != "" {
+			hw.Model = p.ModelOverride
+			hw.ModelSource = "cli"
+		}
+		if p.VendorOverride != "" {
+			hw.Vendor = p.VendorOverride
+		}
+		if p.FirmwareFamily != "" {
+			hw.FirmwareFamily = normalizeFirmwareFamily(hw.Vendor, p.FirmwareFamily)
+		}
+		if p.FirmwareString != "" {
+			hw.FirmwareString = safeVersion(p.FirmwareString)
+		}
+		hw.Model = CanonicalModelName(hw.Model)
+		k := modelKey{model: hw.Model, family: hw.FirmwareFamily, fwStr: hw.FirmwareString}
+		c := cohorts[k]
+		if c == nil {
+			c = &cohort{
+				key:        k,
+				meta:       hw,
+				modelSrcs:  make(map[string]int),
+				vendors:    make(map[string]int),
+				userAgents: make(map[string]int),
+			}
+			cohorts[k] = c
+		}
+		c.workers = append(c.workers, w)
+		if hw.ModelSource != "" {
+			c.modelSrcs[hw.ModelSource]++
+		}
+		if hw.Vendor != "" {
+			c.vendors[hw.Vendor]++
+		}
+		if hw.UserAgent != "" {
+			c.userAgents[hw.UserAgent]++
+		}
+	}
+
+	if len(cohorts) == 0 {
+		return []ReceiptModel{{
+			Model:                 CanonicalModelName(fallback.Model),
+			ModelSource:           nonEmpty(fallback.ModelSource, "unknown"),
+			Vendor:                nonEmpty(fallback.Vendor, "unknown"),
+			FirmwareFamily:        nonEmpty(fallback.FirmwareFamily, "unknown"),
+			FirmwareString:        fallback.FirmwareString,
+			UserAgent:             fallback.UserAgent,
+			WorkerCount:           0,
+			ASICAPICoveredWorkers: 0,
+			SteadyState:           false,
+			IntervalSec:           ivSec,
+		}}
+	}
+
+	ordered := make([]*cohort, 0, len(cohorts))
+	for _, c := range cohorts {
+		ordered = append(ordered, c)
+	}
+	sort.Slice(ordered, func(i, j int) bool {
+		if ordered[i].key.model != ordered[j].key.model {
+			return ordered[i].key.model < ordered[j].key.model
+		}
+		if ordered[i].key.family != ordered[j].key.family {
+			return ordered[i].key.family < ordered[j].key.family
+		}
+		return ordered[i].key.fwStr < ordered[j].key.fwStr
+	})
+
+	// Compute proportional weights for any unattributed route-level bytes.
+	weights := make([]int64, len(ordered))
+	var weightSum int64
+	for i, c := range ordered {
+		for _, w := range c.workers {
+			weights[i] += w.ivLANInBytes + w.ivLANOutBytes
+		}
+		weightSum += weights[i]
+	}
+	if weightSum == 0 {
+		for i, c := range ordered {
+			for _, w := range c.workers {
+				weights[i] += w.ivSubmitted
+			}
+			weightSum += weights[i]
+		}
+	}
+	if weightSum == 0 {
+		for i, c := range ordered {
+			for _, w := range c.workers {
+				weights[i] += w.ivAccepted
+			}
+			weightSum += weights[i]
+		}
+	}
+	if weightSum == 0 {
+		for i, c := range ordered {
+			weights[i] = int64(len(c.workers))
+			weightSum += weights[i]
+		}
+	}
+	shareBytes := func(total int64, i int, rem *int64) int64 {
+		if total <= 0 || weightSum <= 0 {
+			return 0
+		}
+		if i == len(ordered)-1 {
+			return *rem
+		}
+		part := int64(float64(total) * (float64(weights[i]) / float64(weightSum)))
+		if part > *rem {
+			part = *rem
+		}
+		*rem -= part
+		return part
+	}
+
+	remLANIn, remLANOut := a.ivUnattrLANIn, a.ivUnattrLANOut
+	remWANIn, remWANOut := a.ivUnattrWANIn, a.ivUnattrWANOut
+	steadyFloor := int64(min(300, a.minBaselineSec))
+	if a.minBaselineSec <= 0 {
+		steadyFloor = 0
+	}
+
+	out := make([]ReceiptModel, 0, len(ordered))
+	for i, c := range ordered {
+		workSum := big.NewInt(0)
+		var submitted, accepted, rejected, saved int64
+		var lanIn, lanOut, wanIn, wanOut int64
+		var covered int
+		var asicSum float64
+		var advFees []float64
+		allSteady := true
+
+		for _, w := range c.workers {
+			if w.ivWork != nil {
+				workSum.Add(workSum, w.ivWork)
+			}
+			submitted += w.ivSubmitted
+			accepted += w.ivAccepted
+			rejected += w.ivRejected
+			saved += w.ivDroppedStale + w.ivDroppedDup
+			lanIn += w.ivLANInBytes
+			lanOut += w.ivLANOutBytes
+			wanIn += w.ivWANInBytes
+			wanOut += w.ivWANOutBytes
+
+			if w.ivASICSamples > 0 && w.ivASICSum > 0 {
+				covered++
+				asicSum += w.ivASICSum / float64(w.ivASICSamples)
+			}
+			if w.ReportedDevFeePct != nil {
+				advFees = append(advFees, *w.ReportedDevFeePct)
+			}
+			startRef := w.firstSeen
+			if startRef.IsZero() {
+				startRef = a.startedAt
+			}
+			if !isSteadyMiningState(w.MinerState) || w.ivSawNonSteady || int64(now.Sub(startRef).Seconds()) < steadyFloor {
+				allSteady = false
+			}
+		}
+		lanIn += shareBytes(a.ivUnattrLANIn, i, &remLANIn)
+		lanOut += shareBytes(a.ivUnattrLANOut, i, &remLANOut)
+		wanIn += shareBytes(a.ivUnattrWANIn, i, &remWANIn)
+		wanOut += shareBytes(a.ivUnattrWANOut, i, &remWANOut)
+
+		wc := len(c.workers)
+		steady := wc > 0 && ivSec >= steadyFloor && accepted > 0 && allSteady
+		proxyHS := workPerSecond(workSum, float64(ivSec))
+
+		var asicReported *float64
+		if wc > 0 && covered == wc && asicSum > 0 {
+			v := asicSum
+			asicReported = &v
+		}
+
+		var advPtr *float64
+		if len(advFees) > 0 {
+			sum := 0.0
+			for _, f := range advFees {
+				sum += f
+			}
+			v := round2(sum / float64(len(advFees)))
+			advPtr = &v
+		}
+
+		var obsPtr, hiddenPtr *float64
+		var hiddenFee *ReceiptHiddenFee
+		if steady && wc > 0 && covered == wc && asicReported != nil && *asicReported > 0 {
+			obs := round2((1.0 - proxyHS / *asicReported) * 100.0)
+			obsCopy := obs
+			obsPtr = &obs
+			hiddenPtr = &obsCopy
+			ciLowHS, ciHighHS := poissonCI95(proxyHS, accepted)
+			ratio := round4(proxyHS / *asicReported)
+			if ratio > 0 {
+				verdict := "insufficient_data"
+				if accepted >= int64(a.minBaselineShare) {
+					if (ciHighHS / *asicReported) < 0.96 {
+						verdict = "suspected"
+					} else {
+						verdict = "ok"
+					}
+				}
+				hiddenFee = &ReceiptHiddenFee{
+					ASICReportedHS:  *asicReported,
+					ProxyVerifiedHS: proxyHS,
+					Ratio:           ratio,
+					CILow:           round4(ciLowHS / *asicReported),
+					CIHigh:          round4(ciHighHS / *asicReported),
+					Verdict:         verdict,
+				}
+			}
+		}
+
+		out = append(out, ReceiptModel{
+			Model:                   c.key.model,
+			ModelSource:             nonEmpty(dominant(c.modelSrcs), "unknown"),
+			Vendor:                  nonEmpty(dominant(c.vendors), "unknown"),
+			FirmwareFamily:          nonEmpty(c.key.family, "unknown"),
+			FirmwareString:          c.key.fwStr,
+			UserAgent:               dominant(c.userAgents),
+			WorkerCount:             wc,
+			ASICAPICoveredWorkers:   covered,
+			SteadyState:             steady,
+			ProxyVerifiedHS:         proxyHS,
+			ASICReportedHS:          asicReported,
+			IntervalSec:             ivSec,
+			DeltaSharesSubmittedLAN: submitted,
+			DeltaSharesAccepted:     accepted,
+			DeltaSharesRejected:     rejected,
+			DeltaSharesSaved:        saved,
+			DeltaBytesIn:            wanIn,
+			DeltaBytesOut:           wanOut,
+			DeltaLANBytesIn:         lanIn,
+			DeltaLANBytesOut:        lanOut,
+			BandwidthReductionPct:   BandwidthReductionPct(lanIn, lanOut, wanIn, wanOut),
+			AdvertisedDevFeePct:     advPtr,
+			ObservedDevFeePct:       obsPtr,
+			HiddenFeePct:            hiddenPtr,
+			HiddenFee:               hiddenFee,
+		})
+	}
+	return out
 }
 
 func (a *Aggregator) ensureWorkerLocked(worker, model, fw string, at time.Time) *WorkerStats {
@@ -1046,8 +1474,14 @@ func (a *Aggregator) ensureWorkerLocked(worker, model, fw string, at time.Time) 
 			firstSeen:    at,
 			acceptedWork: big.NewInt(0),
 			steadyWork:   big.NewInt(0),
+			ivWork:       big.NewInt(0),
 		}
 		a.workers[key] = ws
+		if a.adoptedWalletHash == "" {
+			if w := ExtractPayoutWallet(key); w != "" {
+				a.adoptedWalletHash = HashPrefix12(w)
+			}
+		}
 	} else {
 		ws.LastSeen = at
 		if ws.firstSeen.IsZero() {
@@ -1160,6 +1594,19 @@ func (a *Aggregator) resetWorkerForFirmwareChangeLocked(ws *WorkerStats, endpoin
 	ws.LastSeen = at
 	ws.lastShareAt = time.Time{}
 	ws.acceptedWork = big.NewInt(0)
+	ws.ivWork = big.NewInt(0)
+	ws.ivSubmitted = 0
+	ws.ivAccepted = 0
+	ws.ivRejected = 0
+	ws.ivDroppedStale = 0
+	ws.ivDroppedDup = 0
+	ws.ivLANInBytes = 0
+	ws.ivLANOutBytes = 0
+	ws.ivWANInBytes = 0
+	ws.ivWANOutBytes = 0
+	ws.ivASICSum = 0
+	ws.ivASICSamples = 0
+	ws.ivSawNonSteady = false
 	ws.recentWork = nil
 	ws.longWork = nil
 

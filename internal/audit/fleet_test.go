@@ -120,10 +120,13 @@ func TestFleetMetadataSelectionAndPrivacy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, s := range []string{"private-wallet", "secret", "10.0.1.7", "20240901.15.Rel"} {
+	for _, s := range []string{"private-wallet", "secret", "10.0.1.7"} {
 		if strings.Contains(string(raw), s) {
 			t.Fatal("unexpected field", s)
 		}
+	}
+	if strings.Contains(r.ASIC.FirmwareString, "20240901.15.Rel") {
+		t.Fatalf("non-dominant model firmware leaked into top-level ASIC: %+v", r.ASIC)
 	}
 	a.SyncSessions(sessions[2:])
 	h := buildFleet(t, a).ASIC
@@ -133,8 +136,9 @@ func TestFleetMetadataSelectionAndPrivacy(t *testing.T) {
 }
 
 func TestFleetAPICoverage(t *testing.T) {
+	now := time.Unix(1000, 0).UTC()
 	a := NewAggregator("btc", transport.CoinBTC, "sv1->sv1", "solo")
-	a.SetClock(func() time.Time { return time.Unix(1000, 0) })
+	a.SetClock(func() time.Time { return now })
 	if buildFleet(t, a).Capabilities.ASICAPI {
 		t.Fatal("idle route reported API activity")
 	}
@@ -144,18 +148,28 @@ func TestFleetAPICoverage(t *testing.T) {
 		t.Fatal("polling without samples was ignored")
 	}
 	for _, w := range []string{"a", "b"} {
-		a.Emit(telemetry.TelemetryEvent{Worker: w, Kind: telemetry.KindShareAck, Accepted: true, Work: big.NewInt(10e12)})
+		a.Emit(telemetry.TelemetryEvent{Worker: w, Kind: telemetry.KindShareAck, Accepted: true, Work: big.NewInt(10e12 * 600)})
 	}
 	a.RecordASICSnapshot(asicapi.Snapshot{Worker: "alias", Endpoint: "tcp://10.0.0.1:4028", HashrateHS: 9e12})
 	a.RecordASICSnapshot(asicapi.Snapshot{Worker: "a", Endpoint: "10.0.0.1:4028", HashrateHS: 11e12})
+	now = now.Add(10 * time.Minute)
 	r := buildFleet(t, a)
 	if r.WorkerCount != 2 || r.Hashrate.ASICReportedHS != nil || r.HiddenFee != nil {
 		t.Fatalf("incomplete coverage: %+v", r)
 	}
+	// Fresh steady interval with full 2/2 API coverage emits gated HiddenFee & ObservedDevFeePct.
+	for _, w := range []string{"a", "b"} {
+		a.Emit(telemetry.TelemetryEvent{Worker: w, Kind: telemetry.KindShareAck, Accepted: true, Work: big.NewInt(10e12 * 600)})
+	}
+	a.RecordASICSnapshot(asicapi.Snapshot{Worker: "a", Endpoint: "10.0.0.1:4028", HashrateHS: 10e12})
 	a.RecordASICSnapshot(asicapi.Snapshot{Worker: "b", Endpoint: "tcp://10.0.0.2:4028", HashrateHS: 15e12})
+	now = now.Add(10 * time.Minute)
 	r = buildFleet(t, a)
 	if r.HiddenFee == nil || r.HiddenFee.Ratio != 0.8 || r.HiddenFee.ASICReportedHS != 25e12 {
 		t.Fatalf("real mismatch masked: %+v", r.HiddenFee)
+	}
+	if len(r.Models) != 1 || r.Models[0].ObservedDevFeePct == nil || *r.Models[0].ObservedDevFeePct != 20 {
+		t.Fatalf("expected observed_devfee_pct=20 on full coverage: %+v", r.Models)
 	}
 }
 

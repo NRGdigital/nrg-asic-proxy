@@ -10,6 +10,24 @@ import (
 	"github.com/NRGdigital/nrg-asic-proxy/internal/sv1"
 )
 
+// CanonicalModelName normalizes known hardware model aliases to canonical catalog names.
+func CanonicalModelName(model string) string {
+	trimmed := strings.TrimSpace(model)
+	if trimmed == "" {
+		return "unknown"
+	}
+	switch strings.ToLower(trimmed) {
+	case "avalon q":
+		return "Canaan Avalon Q"
+	case "avalon nano 3":
+		return "Canaan Avalon Nano 3"
+	case "bitaxe gamma 601":
+		return "Bitaxe Gamma"
+	default:
+		return trimmed
+	}
+}
+
 // One accumulator per physical API endpoint, even if a miner changes logins.
 // With no endpoint, use the canonical worker. Neither key leaves the process.
 type deviceRate struct {

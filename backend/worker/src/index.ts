@@ -1,5 +1,5 @@
 import { asics, firmware, latency, summary } from "./benchmarks.ts";
-import { firmwareEntry, metadata, vendors, windowDays } from "./catalog.ts";
+import { firmwareEntry, metadata, tuningChoices, vendors, windowDays, type TuningFilter } from "./catalog.ts";
 import { asicCatalog, firmwareCatalog, getReceipt, insertReceipt, insertWaitlistEntry, liveSamples, type Database } from "./db.ts";
 import { ApiError, readReceipt, readWaitlist, validID } from "./validate.ts";
 
@@ -95,17 +95,19 @@ async function handle(request: Request, db: Database): Promise<Response> {
     const coin = filter(params, "coin", metadata.coins);
     if (path === "/v1/benchmarks/firmware") {
       const family = filter(params, "family", metadata.firmware_families);
+      const tuning = (filter(params, "tuning", tuningChoices) ?? "all") as TuningFilter;
       const [catalog, entries, samples] = await Promise.all([
         asicCatalog(db), firmwareCatalog(db), liveSamples(db, now, coin, params.get("model"), family),
       ]);
       return ok({
         firmware_catalog: entries.map(firmwareEntry),
-        rows: firmware(catalog, samples),
+        rows: firmware(catalog, samples, tuning),
       }, "d1+catalog");
     }
     if (path === "/v1/benchmarks/asics") {
       filter(params, "vendor", vendors);
       filter(params, "status", metadata.verification_statuses.map(s => s.id));
+      filter(params, "tuning", tuningChoices);
       const [catalog, samples] = await Promise.all([asicCatalog(db), liveSamples(db, now, coin)]);
       return ok({ rows: asics(catalog, samples, params) }, "d1+catalog");
     }

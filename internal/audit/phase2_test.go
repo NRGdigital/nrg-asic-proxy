@@ -61,7 +61,7 @@ func TestAggregatorAndReceiptBuild(t *testing.T) {
 	if claimed, computed, ok, err := VerifyReceiptSHA256(raw); err != nil || !ok {
 		t.Fatalf("VerifyReceiptSHA256 failed: ok=%v claimed=%s computed=%s err=%v", ok, claimed, computed, err)
 	}
-	if r.ASIC.Model != "Avalon Q" || r.ASIC.Vendor != "canaan" || len(r.ASIC.WalletHashPrefix) != 12 {
+	if r.ASIC.Model != "Canaan Avalon Q" || r.ASIC.Vendor != "canaan" || len(r.ASIC.WalletHashPrefix) != 12 {
 		t.Fatalf("unexpected receipt ASIC: %+v", r.ASIC)
 	}
 	if r.Latency.SV2HandshakeMS == nil || *r.Latency.SV2HandshakeMS != 22 {

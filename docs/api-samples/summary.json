@@ -4,6 +4,7 @@
   "data": {
     "receipts": 2,
     "distinct_rigs": 2,
+    "total_workers_observed": 2,
     "audited_hours": 2.0,
     "by_coin": {
       "BTC": { "receipts": 1, "median_hs": 3920000000000 },

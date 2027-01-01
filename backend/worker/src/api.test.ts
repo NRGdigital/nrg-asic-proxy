@@ -140,3 +140,76 @@ test("POST /v1/waitlist validates input, drops honeypot silently, and is idempot
   assert.equal((await post({ ...valid, fleet_tier: "invalid" })).status, 400);
   assert.equal((await post({ ...valid, interests: [] })).status, 400);
 });
+
+test("POST /v1/audits rejects SQLi or unsafe characters in pool_slug and route_id", async () => {
+  const e = env();
+  const post = async (patch: Record<string, unknown>) => {
+    const r = structuredClone(btcReceipt);
+    Object.assign(r, patch);
+    r.receipt_sha256 = await receiptSHA256(r);
+    return worker.fetch(new Request("https://asic-api.nrg.monster/v1/audits", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(r),
+    }), e);
+  };
+
+  const rPool = await post({ pool_slug: "nrg-monster-btc-sv2'; DROP TABLE asic_receipts; --" });
+  assert.equal(rPool.status, 400);
+  const bPool = await rPool.json() as { error: { code: string } };
+  assert.equal(bPool.error.code, "invalid_field");
+
+  const rRoute = await post({ route_id: "bad route; --" });
+  assert.equal(rRoute.status, 400);
+  const bRoute = await rRoute.json() as { error: { code: string } };
+  assert.equal(bRoute.error.code, "invalid_field");
+});
+
+test("POST /v1/audits enforces strict v2 DevFee gating and rejects non-steady or partial-coverage fees", async () => {
+  const e = env();
+  const postV2 = async (modelPatch: Record<string, unknown>) => {
+    const r = {
+      ...structuredClone(btcReceipt),
+      schema_version: "nrgasic.audit.v2",
+      proxy_hash_prefix: "abcdef123456",
+      models: [
+        {
+          model: "Antminer S21",
+          model_source: "asic_api",
+          vendor: "bitmain",
+          firmware_family: "vnish",
+          firmware_string: "Vnish 1.3.6",
+          user_agent: "cgminer/4.11.1",
+          worker_count: 2,
+          asic_api_covered_workers: 2,
+          steady_state: true,
+          proxy_verified_hs: 400e12,
+          asic_reported_hs: 408e12,
+          interval_sec: 3600,
+          delta_shares_accepted: 100,
+          delta_shares_rejected: 0,
+          delta_shares_saved: 0,
+          delta_bytes_in: 1000,
+          delta_bytes_out: 2000,
+          advertised_devfee_pct: 1.8,
+          observed_devfee_pct: 1.96,
+          hidden_fee_pct: 1.96,
+          ...modelPatch,
+        },
+      ],
+    };
+    r.receipt_sha256 = await receiptSHA256(r);
+    return worker.fetch(new Request("https://asic-api.nrg.monster/v1/audits", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(r),
+    }), e);
+  };
+
+  // Reject observed devfee when steady_state=false.
+  assert.equal((await postV2({ steady_state: false })).status, 400);
+  // Reject observed devfee when asic_api_covered_workers < worker_count.
+  assert.equal((await postV2({ asic_api_covered_workers: 1 })).status, 400);
+  // Accept when null/omitted under non-steady or partial coverage.
+  assert.equal((await postV2({ steady_state: false, observed_devfee_pct: null, hidden_fee_pct: null })).status, 201);
+});

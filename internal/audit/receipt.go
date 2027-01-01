@@ -14,8 +14,14 @@ import (
 	"path/filepath"
 )
 
-// SchemaVersion identifies the canonical receipt schema accepted by nrg-asic-bench-api.
-const SchemaVersion = "nrgasic.audit.v1"
+// SchemaVersionV1 identifies the legacy single-summary receipt schema.
+const SchemaVersionV1 = "nrgasic.audit.v1"
+
+// SchemaVersionV2 identifies the per-model interval-delta receipt schema.
+const SchemaVersionV2 = "nrgasic.audit.v2"
+
+// SchemaVersion identifies the canonical receipt schema emitted by this build.
+const SchemaVersion = SchemaVersionV2
 
 // RTTStats summarizes round-trip latency samples in milliseconds.
 type RTTStats struct {
@@ -132,13 +138,58 @@ type ReceiptCapabilities struct {
 	AgentHeartbeat bool `json:"agent_heartbeat"`
 }
 
-// Receipt is the canonical nrgasic.audit.v1 document saved locally and submitted
-// (only with explicit opt-in consent) to asic-api.nrg.monster/v1/audits.
+// ReceiptInterval captures route-level deltas since the previous checkpoint receipt.
+type ReceiptInterval struct {
+	IntervalSec             int64   `json:"interval_sec"`
+	DeltaSharesSubmittedLAN int64   `json:"delta_shares_submitted_lan"`
+	DeltaSharesAccepted     int64   `json:"delta_shares_accepted"`
+	DeltaSharesRejected     int64   `json:"delta_shares_rejected"`
+	DeltaSharesSaved        int64   `json:"delta_shares_saved"`
+	DeltaSharesLostOutage   int64   `json:"delta_shares_lost_outage"`
+	DeltaLANInBytes         int64   `json:"delta_lan_in_bytes"`
+	DeltaLANOutBytes        int64   `json:"delta_lan_out_bytes"`
+	DeltaWANInBytes         int64   `json:"delta_wan_in_bytes"`
+	DeltaWANOutBytes        int64   `json:"delta_wan_out_bytes"`
+	BandwidthReductionPct   float64 `json:"bandwidth_reduction_pct"`
+}
+
+// ReceiptModel captures per-(canonical_model, firmware_family, firmware_string) interval telemetry.
+type ReceiptModel struct {
+	Model                   string            `json:"model"`
+	ModelSource             string            `json:"model_source"`
+	Vendor                  string            `json:"vendor"`
+	FirmwareFamily          string            `json:"firmware_family"`
+	FirmwareString          string            `json:"firmware_string"`
+	UserAgent               string            `json:"user_agent"`
+	WorkerCount             int               `json:"worker_count"`
+	ASICAPICoveredWorkers   int               `json:"asic_api_covered_workers"`
+	SteadyState             bool              `json:"steady_state"`
+	ProxyVerifiedHS         float64           `json:"proxy_verified_hs"`
+	ASICReportedHS          *float64          `json:"asic_reported_hs"`
+	IntervalSec             int64             `json:"interval_sec"`
+	DeltaSharesSubmittedLAN int64             `json:"delta_shares_submitted_lan"`
+	DeltaSharesAccepted     int64             `json:"delta_shares_accepted"`
+	DeltaSharesRejected     int64             `json:"delta_shares_rejected"`
+	DeltaSharesSaved        int64             `json:"delta_shares_saved"`
+	DeltaBytesIn            int64             `json:"delta_bytes_in"`
+	DeltaBytesOut           int64             `json:"delta_bytes_out"`
+	DeltaLANBytesIn         int64             `json:"delta_lan_bytes_in"`
+	DeltaLANBytesOut        int64             `json:"delta_lan_bytes_out"`
+	BandwidthReductionPct   float64           `json:"bandwidth_reduction_pct"`
+	AdvertisedDevFeePct     *float64          `json:"advertised_devfee_pct"`
+	ObservedDevFeePct       *float64          `json:"observed_devfee_pct"`
+	HiddenFeePct            *float64          `json:"hidden_fee_pct"`
+	HiddenFee               *ReceiptHiddenFee `json:"hidden_fee"`
+}
+
+// Receipt is the canonical nrgasic.audit.v1/v2 document saved locally and submitted
+// to asic-api.nrg.monster/v1/audits (opt-out via --no-report).
 type Receipt struct {
 	SchemaVersion    string              `json:"schema_version"`
 	ReceiptID        string              `json:"receipt_id"`
 	ReceiptSHA256    string              `json:"receipt_sha256"`
 	ProxyVersion     string              `json:"proxy_version"`
+	ProxyHashPrefix  string              `json:"proxy_hash_prefix,omitempty"`
 	SetupMode        string              `json:"setup_mode"`
 	RouteID          string              `json:"route_id"`
 	Coin             string              `json:"coin"`
@@ -154,6 +205,8 @@ type Receipt struct {
 	DurationSec      int64               `json:"duration_sec"`
 	ActiveMiningSec  int64               `json:"active_mining_sec"`
 	WorkerCount      int                 `json:"worker_count"`
+	Interval         *ReceiptInterval    `json:"interval,omitempty"`
+	Models           []ReceiptModel      `json:"models,omitempty"`
 	ASIC             ReceiptASIC         `json:"asic"`
 	Hashrate         ReceiptHashrate     `json:"hashrate"`
 	Shares           ReceiptShares       `json:"shares"`
