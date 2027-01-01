@@ -1,5 +1,6 @@
 import { classifyTuning, lookupNameplateHs, metadata, normalizeModel, type Asic, type Coin, type Mode, type TuningBucket, type TuningFilter } from "./catalog.ts";
 import type { Sample } from "./db.ts";
+import { hasMatchedCoverage } from "./validate.ts";
 
 type Measure = (sample: Sample) => number | null;
 
@@ -49,8 +50,7 @@ const perUnitHs = (s: Sample) => (s.worker_count > 1 ? s.proxy_verified_hs / s.w
 const isGatedV2DevFee = (s: Sample) =>
   s.schema_version === "nrgasic.audit.v2"
   && Boolean(s.steady_state)
-  && s.worker_count > 0
-  && s.asic_api_covered_workers === s.worker_count;
+  && hasMatchedCoverage(s.worker_count, s.asic_api_covered_workers);
 
 function evaluateSampleTuning(s: Sample, baselines: Map<string, Asic>): { pctOfNameplate: number | null; tuningBucket: TuningBucket } {
   const canon = normalizeModel(s.model);
@@ -117,6 +117,18 @@ function rigKeyMap(samples: Sample[]) {
   let hasLegacyUnknown = false;
   const maxWorkers = new Map<string, number>();
 
+  // Only an unambiguous v2 proxy can absorb a legacy wallet identity.
+  const walletProxies = new Map<string, Set<string>>();
+  for (const s of samples) {
+    const proxy = s.proxy_hash_prefix?.trim();
+    const wallet = s.wallet_hash_prefix?.trim();
+    if (s.schema_version !== "nrgasic.audit.v2" || !proxy || !wallet) continue;
+    const key = `${wallet}:${s.coin}:${normalizeModel(s.model)}`;
+    const proxies = walletProxies.get(key) ?? new Set<string>();
+    proxies.add(proxy);
+    walletProxies.set(key, proxies);
+  }
+
   const bump = (key: string, wc: number) => {
     const safeWc = Number.isFinite(wc) && wc >= 0 ? wc : 0;
     const prev = maxWorkers.get(key);
@@ -132,7 +144,11 @@ function rigKeyMap(samples: Sample[]) {
       bump(`p:${proxy}:${mk}`, s.worker_count);
       modelsWithFingerprint.add(mk);
     } else if (wallet) {
-      bump(`w:${wallet}:${mk}`, s.worker_count);
+      const proxies = walletProxies.get(`${wallet}:${mk}`);
+      // Let v2 rows supply the accurate per-model count for collapsed rigs.
+      if (s.schema_version !== "nrgasic.audit.v1" || proxies?.size !== 1) {
+        bump(`w:${wallet}:${mk}`, s.worker_count);
+      }
       modelsWithFingerprint.add(mk);
     } else if (model.toLowerCase() === "unknown" || model === "") {
       hasLegacyUnknown = true;

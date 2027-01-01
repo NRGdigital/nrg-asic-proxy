@@ -2,6 +2,7 @@ package audit
 
 import (
 	"bytes"
+	"fmt"
 	"math/big"
 	"os"
 	"path/filepath"
@@ -167,6 +168,62 @@ func TestMixedFleetPerModelSplittingAndIntervalDeltas(t *testing.T) {
 	}
 }
 
+func TestDevFeeLargeFleetMatchedSubset(t *testing.T) {
+	now := time.Unix(1798800000, 0).UTC()
+	a := NewAggregator("btc-sha256d", transport.CoinBTC, "sv1->sv1", "test")
+	a.SetClock(func() time.Time { return now })
+	var sessions []transport.DownstreamSession
+	for i := 0; i < 57; i++ {
+		sessions = append(sessions, transport.DownstreamSession{
+			Worker: fmt.Sprintf("w.s%d", i), RemoteIP: fmt.Sprintf("10.0.0.%d", i+1),
+			ASICModel: "Antminer S19 XP", Firmware: "vnish",
+		})
+	}
+	a.SyncSessions(sessions)
+	zero := 0.0
+	for i, s := range sessions {
+		hs := int64(137.2e12) // 2% below the 140 TH/s ASIC report.
+		if i < 55 {
+			a.RecordASICSnapshot(asicapi.Snapshot{
+				Worker: s.Worker, Endpoint: "tcp://" + s.RemoteIP + ":4028",
+				HashrateHS: 140e12, MinerState: "mining", ReportedDevFeePct: &zero,
+			})
+		} else {
+			// Uncovered workers have no mining state and deliberately skew fleet work.
+			hs = 1e15
+		}
+		a.Emit(telemetry.TelemetryEvent{Kind: telemetry.KindShareAck, Worker: s.Worker, Accepted: true, Work: big.NewInt(hs * 3600)})
+	}
+	now = now.Add(time.Hour)
+	rec, err := a.BuildReceipt(ReceiptParams{ProxyVersion: "0.3.4", FirmwareFamily: "vnish"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rec.Models) != 1 {
+		t.Fatalf("expected one model cohort, got %+v", rec.Models)
+	}
+	m := rec.Models[0]
+	if !m.SteadyState || m.WorkerCount != 57 || m.ASICAPICoveredWorkers != 55 {
+		t.Fatalf("unexpected coverage/steady state: %+v", m)
+	}
+	if m.ObservedDevFeePct == nil || *m.ObservedDevFeePct != 2 || m.HiddenFeePct == nil || *m.HiddenFeePct != 2 {
+		t.Fatalf("expected matched-subset fee of 2%%: %+v", m)
+	}
+	if m.ASICReportedHS == nil || *m.ASICReportedHS != 55*140e12 || m.HiddenFee == nil || m.HiddenFee.ProxyVerifiedHS != 55*137.2e12 || m.HiddenFee.Ratio != 0.98 {
+		t.Fatalf("DevFee rates must use only the 55 covered miners: %+v", m)
+	}
+	low, high := poissonCI95(55*137.2e12, 55)
+	if m.HiddenFee.CILow != round4(low/(55*140e12)) || m.HiddenFee.CIHigh != round4(high/(55*140e12)) {
+		t.Fatalf("confidence interval includes uncovered shares: %+v", m.HiddenFee)
+	}
+	if m.ProxyVerifiedHS != 55*137.2e12+2*1e15 {
+		t.Fatalf("fleet total must retain uncovered work: %v", m.ProxyVerifiedHS)
+	}
+	if m.AdvertisedDevFeePct != nil {
+		t.Fatalf("zero advertised devfee must remain nil: %v", *m.AdvertisedDevFeePct)
+	}
+}
+
 func TestDevFeeGatingPartialAPICoverage(t *testing.T) {
 	now := time.Unix(1798800000, 0).UTC()
 	a := NewAggregator("btc-sha256d", transport.CoinBTC, "sv1->sv2", "nrg-monster-datum-sv2")
@@ -188,7 +245,7 @@ func TestDevFeeGatingPartialAPICoverage(t *testing.T) {
 		t.Fatalf("expected 1 cohort, got %d", len(rec.Models))
 	}
 	m := rec.Models[0]
-	if !m.SteadyState || m.WorkerCount != 2 || m.ASICAPICoveredWorkers != 1 {
+	if m.SteadyState || m.WorkerCount != 2 || m.ASICAPICoveredWorkers != 1 {
 		t.Fatalf("unexpected coverage state: %+v", m)
 	}
 	if m.ASICReportedHS != nil || m.ObservedDevFeePct != nil || m.HiddenFeePct != nil || m.HiddenFee != nil {

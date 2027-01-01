@@ -1,5 +1,5 @@
 import { classifyTuning, lookupNameplateHs, modelAliases, normalizeModel, windowDays, type Asic, type Coin, type Firmware, type Mode, type Tier, type TuningBucket } from "./catalog.ts";
-import type { Receipt } from "./validate.ts";
+import { hasMatchedCoverage, type Receipt } from "./validate.ts";
 
 // Structural subset of the D1 binding shared by the Worker and SQLite tests.
 export type BindValue = string | number | null;
@@ -59,7 +59,7 @@ export async function insertReceipt(db: Database, receipt: Receipt): Promise<boo
       const bwReduction = typeof m.bandwidth_reduction_pct === "number"
         ? m.bandwidth_reduction_pct
         : receipt.bandwidth.reduction_pct;
-      const fullSteady = m.steady_state && m.worker_count > 0 && m.asic_api_covered_workers === m.worker_count;
+      const fullSteady = m.steady_state && hasMatchedCoverage(m.worker_count, m.asic_api_covered_workers);
       const obsDevFee = fullSteady ? (m.observed_devfee_pct ?? m.hidden_fee_pct ?? null) : null;
 
       stmts.push(db.prepare(`

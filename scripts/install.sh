@@ -45,13 +45,27 @@ fi
 
 if $server; then
     (( EUID == 0 )) || die "--server requires root (run with sudo)."
-    bin_dir=/usr/local/bin
     etc_dir=/etc/nrg-asic-proxy
     data_dir=/var/lib/nrg-asic-proxy
 else
-    bin_dir="$HOME/.local/bin"
     etc_dir="${XDG_CONFIG_HOME:-$HOME/.config}/nrg-asic-proxy"
     data_dir="${XDG_STATE_HOME:-$HOME/.local/state}/nrg-asic-proxy"
+fi
+
+if [[ ${INSTALL_DIR+x} ]]; then
+    bin_dir=$INSTALL_DIR
+else
+    service_binary=
+    if [[ -f /etc/systemd/system/nrg-asic-proxy.service ]]; then
+        service_binary=$(sed -nE 's|^[[:space:]]*ExecStart=[[:space:]]*[-+!:@]*"([^"]*/nrg-asic-proxy)"([[:space:]].*)?$|\1|p; s|^[[:space:]]*ExecStart=[[:space:]]*[-+!:@]*(/[^[:space:]]*/nrg-asic-proxy)([[:space:]].*)?$|\1|p' /etc/systemd/system/nrg-asic-proxy.service | head -n 1)
+    fi
+    if [[ -n $service_binary ]]; then
+        bin_dir=$(dirname -- "$service_binary")
+    elif (( EUID == 0 )) || [[ -e /usr/local/bin/nrg-asic-proxy ]]; then
+        bin_dir=/usr/local/bin
+    else
+        bin_dir="$HOME/.local/bin"
+    fi
 fi
 
 tmp=$(mktemp -d)
@@ -138,7 +152,7 @@ ConfigurationDirectoryMode=0750
 StateDirectory=nrg-asic-proxy
 StateDirectoryMode=0750
 WorkingDirectory=/var/lib/nrg-asic-proxy
-ExecStart=/usr/local/bin/nrg-asic-proxy --mode=server --routes-file=/etc/nrg-asic-proxy/proxy-routes.json --api-listen=${api_listen} --data-dir=/var/lib/nrg-asic-proxy${extra_flags}
+ExecStart="${bin_dir}/nrg-asic-proxy" --mode=server --routes-file=/etc/nrg-asic-proxy/proxy-routes.json --api-listen=${api_listen} --data-dir=/var/lib/nrg-asic-proxy${extra_flags}
 Restart=on-failure
 RestartSec=5s
 UMask=0077

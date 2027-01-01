@@ -165,11 +165,14 @@ test("POST /v1/audits rejects SQLi or unsafe characters in pool_slug and route_i
   assert.equal(bRoute.error.code, "invalid_field");
 });
 
-test("POST /v1/audits enforces strict v2 DevFee gating and rejects non-steady or partial-coverage fees", async () => {
+test("POST /v1/audits enforces steady-state matched-coverage v2 DevFee gating", async (t) => {
   const e = env();
+  t.after(() => e.DB.close());
+  let sequence = 0;
   const postV2 = async (modelPatch: Record<string, unknown>) => {
     const r = {
       ...structuredClone(btcReceipt),
+      receipt_id: (++sequence).toString(16).padStart(32, "0"),
       schema_version: "nrgasic.audit.v2",
       proxy_hash_prefix: "abcdef123456",
       models: [
@@ -208,8 +211,11 @@ test("POST /v1/audits enforces strict v2 DevFee gating and rejects non-steady or
 
   // Reject observed devfee when steady_state=false.
   assert.equal((await postV2({ steady_state: false })).status, 400);
-  // Reject observed devfee when asic_api_covered_workers < worker_count.
+  // Small fleets require full coverage; large fleets require at least 90%.
   assert.equal((await postV2({ asic_api_covered_workers: 1 })).status, 400);
+  assert.equal((await postV2({ worker_count: 5, asic_api_covered_workers: 4 })).status, 400);
+  assert.equal((await postV2({ worker_count: 57, asic_api_covered_workers: 50 })).status, 400);
+  assert.equal((await postV2({ worker_count: 57, asic_api_covered_workers: 55 })).status, 201);
   // Accept when null/omitted under non-steady or partial coverage.
   assert.equal((await postV2({ steady_state: false, observed_devfee_pct: null, hidden_fee_pct: null })).status, 201);
 });

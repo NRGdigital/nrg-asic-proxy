@@ -237,7 +237,7 @@ func (p *Poller) enrichVnish(ctx context.Context, host string, snap *Snapshot) b
 		if m.PowerEfficiency > 0 {
 			snap.EfficiencyJTH = m.PowerEfficiency
 		}
-		if m.DevFeePercent != nil && *m.DevFeePercent >= 0 && *m.DevFeePercent <= 100 {
+		if m.DevFeePercent != nil && *m.DevFeePercent > 0 && *m.DevFeePercent <= 100 {
 			v := math.Round(*m.DevFeePercent*100) / 100
 			snap.ReportedDevFeePct = &v
 		}

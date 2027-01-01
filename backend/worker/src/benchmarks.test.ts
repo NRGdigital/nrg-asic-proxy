@@ -419,6 +419,39 @@ function makeV2Receipt(overrides: Record<string, unknown> = {}) {
   };
 }
 
+test("legacy wallet rigs collapse into a unique v2 proxy using its per-model worker count", async (t) => {
+  const { submit, get } = fixture(t);
+  const legacy = sample("receipt");
+  legacy.asic.model = "Antminer S21";
+  legacy.worker_count = 5;
+  const v2 = makeV2Receipt();
+  v2.models[0].worker_count = 3;
+  v2.models[0].asic_api_covered_workers = 3;
+  await submit(legacy);
+  await submit(v2);
+  const summary = await get("summary");
+  assert.equal(summary.distinct_rigs, 1);
+  assert.equal(summary.total_workers_observed, 3);
+
+  // Multiple v2 proxies sharing a wallet are ambiguous; preserve the v1 rig.
+  await submit(makeV2Receipt({ proxy_hash_prefix: "abcdef123456" }));
+  const ambiguous = await get("summary");
+  assert.equal(ambiguous.distinct_rigs, 3);
+  assert.equal(ambiguous.total_workers_observed, 9);
+});
+
+test("large-fleet 55/57 matched coverage persists DevFee and passes benchmark gating", async (t) => {
+  const { submit, get, DB } = fixture(t);
+  const v2 = makeV2Receipt();
+  v2.models[0].worker_count = 57;
+  v2.models[0].asic_api_covered_workers = 55;
+  await submit(v2);
+  const fw = (await get("firmware?model=Antminer%20S21")).rows[0];
+  assert.equal(fw.median_observed_devfee_pct, 1.96);
+  const stored = DB.sqlite.prepare("SELECT observed_devfee_pct, ratio, ci_low, ci_high FROM firmware_observations").get();
+  assert.deepEqual({ ...stored }, { observed_devfee_pct: 1.96, ratio: 0.9804, ci_low: 0.94, ci_high: 1.02 });
+});
+
 test("classifyTuning enforces exact 85% and 110% boundaries and unknown guards", () => {
   const np = 200e12;
   assert.deepEqual(classifyTuning({ proxyVerifiedHs: 169.8e12, workerCount: 1, nameplateHs: np, steadyState: true }), {

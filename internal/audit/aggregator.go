@@ -712,6 +712,11 @@ func (a *Aggregator) SyncSessions(sessions []transport.DownstreamSession) {
 	}
 }
 
+func hasMatchedCoverage(wc, covered int) bool {
+	return wc > 0 && covered >= 0 && covered <= wc &&
+		(wc < 10 && covered == wc || wc >= 10 && float64(covered)/float64(wc) >= 0.9)
+}
+
 // RecordASICSnapshot merges LAN CGMiner/Avalon/Whatsminer polling results into live state.
 func (a *Aggregator) RecordASICSnapshot(snap asicapi.Snapshot) {
 	var (
@@ -791,7 +796,7 @@ func (a *Aggregator) RecordASICSnapshot(snap asicapi.Snapshot) {
 		if snap.PresetWatts > 0 {
 			ws.PresetWatts = snap.PresetWatts
 		}
-		if snap.ReportedDevFeePct != nil {
+		if snap.ReportedDevFeePct != nil && *snap.ReportedDevFeePct > 0 {
 			v := round2(*snap.ReportedDevFeePct)
 			ws.ReportedDevFeePct = &v
 		}
@@ -1334,12 +1339,14 @@ func (a *Aggregator) buildReceiptModelsLocked(p ReceiptParams, fallback ReceiptA
 	out := make([]ReceiptModel, 0, len(ordered))
 	for i, c := range ordered {
 		workSum := big.NewInt(0)
+		coveredWorkSum := big.NewInt(0)
+		var coveredAccepted int64
 		var submitted, accepted, rejected, saved int64
 		var lanIn, lanOut, wanIn, wanOut int64
 		var covered int
 		var asicSum float64
 		var advFees []float64
-		allSteady := true
+		coveredWorkersAllSteady := true
 
 		for _, w := range c.workers {
 			if w.ivWork != nil {
@@ -1357,16 +1364,20 @@ func (a *Aggregator) buildReceiptModelsLocked(p ReceiptParams, fallback ReceiptA
 			if w.ivASICSamples > 0 && w.ivASICSum > 0 {
 				covered++
 				asicSum += w.ivASICSum / float64(w.ivASICSamples)
+				if w.ivWork != nil {
+					coveredWorkSum.Add(coveredWorkSum, w.ivWork)
+				}
+				coveredAccepted += w.ivAccepted
+				startRef := w.firstSeen
+				if startRef.IsZero() {
+					startRef = a.startedAt
+				}
+				if !isSteadyMiningState(w.MinerState) || w.ivSawNonSteady || int64(now.Sub(startRef).Seconds()) < steadyFloor {
+					coveredWorkersAllSteady = false
+				}
 			}
-			if w.ReportedDevFeePct != nil {
+			if w.ReportedDevFeePct != nil && *w.ReportedDevFeePct > 0 {
 				advFees = append(advFees, *w.ReportedDevFeePct)
-			}
-			startRef := w.firstSeen
-			if startRef.IsZero() {
-				startRef = a.startedAt
-			}
-			if !isSteadyMiningState(w.MinerState) || w.ivSawNonSteady || int64(now.Sub(startRef).Seconds()) < steadyFloor {
-				allSteady = false
 			}
 		}
 		lanIn += shareBytes(a.ivUnattrLANIn, i, &remLANIn)
@@ -1375,11 +1386,11 @@ func (a *Aggregator) buildReceiptModelsLocked(p ReceiptParams, fallback ReceiptA
 		wanOut += shareBytes(a.ivUnattrWANOut, i, &remWANOut)
 
 		wc := len(c.workers)
-		steady := wc > 0 && ivSec >= steadyFloor && accepted > 0 && allSteady
+		steady := wc > 0 && ivSec >= steadyFloor && accepted > 0 && hasMatchedCoverage(wc, covered) && coveredWorkersAllSteady
 		proxyHS := workPerSecond(workSum, float64(ivSec))
 
 		var asicReported *float64
-		if wc > 0 && covered == wc && asicSum > 0 {
+		if hasMatchedCoverage(wc, covered) && asicSum > 0 {
 			v := asicSum
 			asicReported = &v
 		}
@@ -1396,16 +1407,17 @@ func (a *Aggregator) buildReceiptModelsLocked(p ReceiptParams, fallback ReceiptA
 
 		var obsPtr, hiddenPtr *float64
 		var hiddenFee *ReceiptHiddenFee
-		if steady && wc > 0 && covered == wc && asicReported != nil && *asicReported > 0 {
-			obs := round2((1.0 - proxyHS / *asicReported) * 100.0)
+		if steady && asicReported != nil && *asicReported > 0 {
+			coveredProxyHS := workPerSecond(coveredWorkSum, float64(ivSec))
+			obs := round2((1.0 - coveredProxyHS / *asicReported) * 100.0)
 			obsCopy := obs
 			obsPtr = &obs
 			hiddenPtr = &obsCopy
-			ciLowHS, ciHighHS := poissonCI95(proxyHS, accepted)
-			ratio := round4(proxyHS / *asicReported)
+			ciLowHS, ciHighHS := poissonCI95(coveredProxyHS, coveredAccepted)
+			ratio := round4(coveredProxyHS / *asicReported)
 			if ratio > 0 {
 				verdict := "insufficient_data"
-				if accepted >= int64(a.minBaselineShare) {
+				if coveredAccepted >= int64(a.minBaselineShare) {
 					if (ciHighHS / *asicReported) < 0.96 {
 						verdict = "suspected"
 					} else {
@@ -1414,7 +1426,7 @@ func (a *Aggregator) buildReceiptModelsLocked(p ReceiptParams, fallback ReceiptA
 				}
 				hiddenFee = &ReceiptHiddenFee{
 					ASICReportedHS:  *asicReported,
-					ProxyVerifiedHS: proxyHS,
+					ProxyVerifiedHS: coveredProxyHS,
 					Ratio:           ratio,
 					CILow:           round4(ciLowHS / *asicReported),
 					CIHigh:          round4(ciHighHS / *asicReported),

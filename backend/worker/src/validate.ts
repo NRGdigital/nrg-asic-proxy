@@ -1,6 +1,11 @@
 import { receiptSHA256 } from "./canonical.ts";
 import { metadata, receiptSchemas, vendors } from "./catalog.ts";
 
+export function hasMatchedCoverage(workerCount: number, covered: number): boolean {
+  return workerCount > 0 && covered >= 0 && covered <= workerCount
+    && (workerCount < 10 ? covered === workerCount : covered / workerCount >= 0.9);
+}
+
 const errors = {
   invalid_json: [400, "Expected a JSON object"],
   unsupported_schema: [400, "Expected schema_version nrgasic.audit.v1 or nrgasic.audit.v2"],
@@ -238,7 +243,7 @@ export async function readReceipt(request: Request): Promise<Receipt> {
     }
     for (const m of value.models) {
       if (m.asic_api_covered_workers > m.worker_count) throw new ApiError("invalid_field");
-      const fullSteady = m.steady_state && m.worker_count > 0 && m.asic_api_covered_workers === m.worker_count;
+      const fullSteady = m.steady_state && hasMatchedCoverage(m.worker_count, m.asic_api_covered_workers);
       const hasObsFee = (m.observed_devfee_pct !== null && m.observed_devfee_pct !== undefined)
         || (m.hidden_fee_pct !== null && m.hidden_fee_pct !== undefined);
       if (!fullSteady && hasObsFee) throw new ApiError("invalid_field");

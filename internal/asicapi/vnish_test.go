@@ -47,6 +47,44 @@ func startMockCGMinerInternal(t *testing.T, responses map[string]string) string 
 	return "tcp://" + ln.Addr().String()
 }
 
+func TestVnishDevFeePositiveZeroAndOmitted(t *testing.T) {
+	for _, tc := range []struct {
+		name, miner string
+		want        float64
+	}{
+		{"positive", `{"devfee_percent":1.414}`, 1.41},
+		{"zero", `{"devfee_percent":0}`, 0},
+		{"omitted", `{}`, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/v1/status":
+					_, _ = w.Write([]byte(`{"miner_state":"mining"}`))
+				case "/api/v1/summary":
+					_, _ = w.Write([]byte(`{"miner":` + tc.miner + `}`))
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer ts.Close()
+			p := NewPoller(time.Second)
+			p.vnishBaseURL = func(string) string { return ts.URL }
+			var snap Snapshot
+			if !p.enrichVnish(context.Background(), "127.0.0.1", &snap) {
+				t.Fatal("enrichment failed")
+			}
+			if tc.want == 0 {
+				if snap.ReportedDevFeePct != nil {
+					t.Fatalf("expected nil, got %v", *snap.ReportedDevFeePct)
+				}
+			} else if snap.ReportedDevFeePct == nil || *snap.ReportedDevFeePct != tc.want {
+				t.Fatalf("expected %v, got %v", tc.want, snap.ReportedDevFeePct)
+			}
+		})
+	}
+}
+
 func TestVnishEnrichmentFromLiveFixture(t *testing.T) {
 	// Exact S2101 (Vnish 1.3.6) read-only payload shape captured from 10.10.50.143.
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
